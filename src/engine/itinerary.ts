@@ -1,0 +1,243 @@
+import { boundsOf, cumulativeKm, greatCircleArc, haversineKm, nearestPointIndex, unionBounds, unwrapPath } from './geo';
+import { paletteColor } from './palette';
+import type { Bounds, LngLat, Project, Settings, Stop, TransportMode, Trip } from './types';
+
+export interface CompiledLeg {
+  from: Stop;
+  to: Stop;
+  mode: TransportMode;
+  km: number;
+  startKm: number;
+  /** Indices into the trip's `points` where this leg starts and ends. */
+  startIndex: number;
+  endIndex: number;
+}
+
+export interface CompiledTrip {
+  trip: Trip;
+  /** Position among the animatable trips, 0-based. */
+  index: number;
+  title: string;
+  routeLabel: string;
+  color: string;
+  points: LngLat[];
+  /** Distance travelled at each point, in km along the true route. */
+  cumKm: number[];
+  km: number;
+  legs: CompiledLeg[];
+  /** For every stop, its index into `points` and its distance from the start. */
+  stopIndex: number[];
+  stopKm: number[];
+  bounds: Bounds;
+  /** Country codes this trip visits for the first time in the itinerary. */
+  newCountries: string[];
+}
+
+export interface ItineraryStats {
+  km: number;
+  trips: number;
+  places: number;
+  countries: number;
+  regions: number;
+  countryCodes: string[];
+}
+
+export interface CompiledItinerary {
+  trips: CompiledTrip[];
+  totalKm: number;
+  stats: ItineraryStats;
+  bounds: Bounds | null;
+  /** The stop most trips start from. */
+  home: Stop | null;
+}
+
+const BOW_PATTERN = [1, -0.65, 0.8, -1, 0.5, -0.85, 0.7, -0.45];
+
+function stopPoint(stop: Stop): LngLat {
+  return [stop.lng, stop.lat];
+}
+
+export function placeKey(stop: { lat: number; lng: number }): string {
+  return `${stop.lat.toFixed(2)},${(((stop.lng + 540) % 360) - 180).toFixed(2)}`;
+}
+
+export function legMode(trip: Trip, legIndex: number): TransportMode {
+  return trip.stops[legIndex + 1]?.mode ?? trip.mode;
+}
+
+export function autoTitle(trip: Trip): string {
+  const names = trip.stops.map((s) => s.name);
+  if (names.length === 0) return 'New trip';
+  if (names.length === 1) return names[0];
+  const loop = names.length > 2 && placeKey(trip.stops[0]) === placeKey(trip.stops[names.length - 1]);
+  const picks = loop ? names.slice(1, -1) : names.slice(1);
+  const unique = [...new Set(picks)];
+  if (unique.length <= 3) return unique.join(' + ');
+  return `${unique.slice(0, 2).join(' + ')} + ${unique.length - 2} more`;
+}
+
+export function routeLabel(trip: Trip): string {
+  const names = trip.stops.map((s) => s.name);
+  if (names.length <= 4) return names.join(' → ');
+  return `${names[0]} → ${names[1]} → … → ${names[names.length - 1]}`;
+}
+
+function compileTrack(trip: Trip): Pick<CompiledTrip, 'points' | 'cumKm' | 'stopIndex'> {
+  const points = unwrapPath(trip.track!);
+  const cumKm = cumulativeKm(points);
+  const last = trip.stops.length - 1;
+  const stopIndex: number[] = [0];
+  for (let i = 1; i < last; i++) {
+    const from = stopIndex[i - 1];
+    stopIndex.push(Math.min(points.length - 1, nearestPointIndex(points, stopPoint(trip.stops[i]), from)));
+  }
+  stopIndex.push(points.length - 1);
+  return { points, cumKm, stopIndex };
+}
+
+function compileArcs(trip: Trip, index: number, arc: number): Pick<CompiledTrip, 'points' | 'cumKm' | 'stopIndex'> {
+  const points: LngLat[] = [];
+  const cumKm: number[] = [];
+  const stopIndex: number[] = [0];
+  const bow = 0.2 * arc * BOW_PATTERN[index % BOW_PATTERN.length];
+  let startKm = 0;
+  let anchorLng = trip.stops[0].lng;
+  for (let i = 0; i < trip.stops.length - 1; i++) {
+    const a: LngLat = [anchorLng, trip.stops[i].lat];
+    const b = stopPoint(trip.stops[i + 1]);
+    const km = haversineKm(a, b);
+    const arcPoints = greatCircleArc(a, b, { bow });
+    const n = arcPoints.length - 1;
+    for (let j = i === 0 ? 0 : 1; j <= n; j++) {
+      points.push(arcPoints[j]);
+      cumKm.push(startKm + (km * j) / n);
+    }
+    startKm += km;
+    anchorLng = arcPoints[n][0];
+    stopIndex.push(points.length - 1);
+  }
+  return { points, cumKm, stopIndex };
+}
+
+function compileTrip(trip: Trip, index: number, settings: Settings): CompiledTrip {
+  const useTrack = !!trip.track && trip.track.length >= 2;
+  const { points, cumKm, stopIndex } = useTrack ? compileTrack(trip) : compileArcs(trip, index, settings.arc);
+  const stopKm = stopIndex.map((i) => cumKm[i]);
+  const legs: CompiledLeg[] = [];
+  for (let i = 0; i < trip.stops.length - 1; i++) {
+    legs.push({
+      from: trip.stops[i],
+      to: trip.stops[i + 1],
+      mode: legMode(trip, i),
+      km: stopKm[i + 1] - stopKm[i],
+      startKm: stopKm[i],
+      startIndex: stopIndex[i],
+      endIndex: stopIndex[i + 1],
+    });
+  }
+  return {
+    trip,
+    index,
+    title: trip.title?.trim() || autoTitle(trip),
+    routeLabel: routeLabel(trip),
+    color: trip.color ?? paletteColor(settings.palette, index),
+    points,
+    cumKm,
+    km: cumKm[cumKm.length - 1] ?? 0,
+    legs,
+    stopIndex,
+    stopKm,
+    bounds: boundsOf(points)!,
+    newCountries: [],
+  };
+}
+
+/** Resolves a project into drawable, measurable geometry. Trips with fewer than two stops are skipped. */
+export function compileItinerary(project: Project): CompiledItinerary {
+  const drawable = project.trips.filter((t) => t.stops.length >= 2);
+  const trips = drawable.map((t, i) => compileTrip(t, i, project.settings));
+
+  const seenCountries = new Set<string>();
+  const places = new Set<string>();
+  const regions = new Set<string>();
+  const homeCounts = new Map<string, { stop: Stop; count: number }>();
+  let bounds: Bounds | null = null;
+  let totalKm = 0;
+  for (const compiled of trips) {
+    for (const stop of compiled.trip.stops) {
+      places.add(placeKey(stop));
+      if (stop.countryCode) {
+        if (!seenCountries.has(stop.countryCode)) {
+          seenCountries.add(stop.countryCode);
+          compiled.newCountries.push(stop.countryCode);
+        }
+        if (stop.region) regions.add(`${stop.countryCode}:${stop.region.toLowerCase()}`);
+      }
+    }
+    const first = compiled.trip.stops[0];
+    const key = placeKey(first);
+    const entry = homeCounts.get(key) ?? { stop: first, count: 0 };
+    entry.count += 1;
+    homeCounts.set(key, entry);
+    bounds = unionBounds(bounds, compiled.bounds);
+    totalKm += compiled.km;
+  }
+  let home: Stop | null = null;
+  let best = 0;
+  for (const { stop, count } of homeCounts.values()) {
+    if (count > best) {
+      best = count;
+      home = stop;
+    }
+  }
+  return {
+    trips,
+    totalKm,
+    bounds,
+    home,
+    stats: {
+      km: totalKm,
+      trips: trips.length,
+      places: places.size,
+      countries: seenCountries.size,
+      regions: regions.size,
+      countryCodes: [...seenCountries],
+    },
+  };
+}
+
+export interface PathPosition {
+  point: LngLat;
+  /** Index of the path segment the position lies on, and how far along it (0..1). */
+  index: number;
+  frac: number;
+}
+
+/** Position `km` along a compiled trip, clamped to its ends. */
+export function positionAtKm(trip: Pick<CompiledTrip, 'points' | 'cumKm'>, km: number): PathPosition {
+  const { points, cumKm } = trip;
+  const last = points.length - 1;
+  if (last <= 0) return { point: points[0] ?? [0, 0], index: 0, frac: 0 };
+  if (km <= 0) return { point: points[0], index: 0, frac: 0 };
+  if (km >= cumKm[last]) return { point: points[last], index: last - 1, frac: 1 };
+  let lo = 0;
+  let hi = last;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (cumKm[mid] <= km) lo = mid;
+    else hi = mid;
+  }
+  const span = cumKm[hi] - cumKm[lo];
+  const frac = span > 0 ? (km - cumKm[lo]) / span : 0;
+  const a = points[lo];
+  const b = points[hi];
+  return { point: [a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac], index: lo, frac };
+}
+
+/** Straight-line km of a trip from its stops alone, used by the editor before compilation. */
+export function tripKm(trip: Trip): number {
+  if (trip.track && trip.track.length >= 2) return cumulativeKm(trip.track).pop() ?? 0;
+  let total = 0;
+  for (let i = 1; i < trip.stops.length; i++) total += haversineKm(stopPoint(trip.stops[i - 1]), stopPoint(trip.stops[i]));
+  return total;
+}

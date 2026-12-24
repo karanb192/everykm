@@ -1,0 +1,204 @@
+import { Download, FileJson, Film, Link2, MapPinned, Upload } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { EXPORT_SIZES, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
+import { shareUrl } from '../lib/boot';
+import { copyText, downloadText, downloadUrl } from '../lib/files';
+import { player } from '../lib/player';
+import { assets, runtime } from '../lib/runtime';
+import { useStore } from '../lib/store';
+import { ExportCancelled, exportVideo, supportsWebCodecs, type ExportFps, type ExportQuality } from '../render/export';
+import { Button, Section, Segmented, TextInput } from './ui';
+
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'routereel';
+
+export async function startExport(fps: ExportFps, quality: ExportQuality): Promise<void> {
+  const { setExportState, exportState } = useStore.getState();
+  const stage = runtime.stage;
+  if (!stage || exportState.status === 'running') return;
+  if (stage.getItinerary().trips.length === 0) {
+    useStore.getState().showToast('Add a trip with at least two stops before exporting.', 'error');
+    return;
+  }
+  if (exportState.status === 'done') URL.revokeObjectURL(exportState.file.url);
+  player.pause();
+  const controller = new AbortController();
+  let lastUpdate = 0;
+  setExportState({ status: 'running', controller, progress: { phase: 'preparing', frame: 0, total: 1 } });
+  try {
+    const result = await exportVideo(stage, assets, {
+      fps,
+      quality,
+      signal: controller.signal,
+      onProgress: (progress) => {
+        const now = performance.now();
+        if (now - lastUpdate < 80 && progress.frame < progress.total) return;
+        lastUpdate = now;
+        setExportState({ status: 'running', controller, progress });
+      },
+    });
+    const url = URL.createObjectURL(result.blob);
+    downloadUrl(url, result.filename);
+    setExportState({
+      status: 'done',
+      file: {
+        url,
+        filename: result.filename,
+        bytes: result.blob.size,
+        format: result.format,
+        width: result.width,
+        height: result.height,
+        fps: result.fps,
+        frames: result.frames,
+        incompleteFrames: result.incompleteFrames,
+      },
+    });
+  } catch (error) {
+    if (error instanceof ExportCancelled) setExportState({ status: 'idle' });
+    else setExportState({ status: 'error', message: error instanceof Error ? error.message : 'The export failed.' });
+  }
+}
+
+export function ExportPanel() {
+  const project = useStore((s) => s.project);
+  const { loadProject, addTrips, showToast, renameProject } = useStore.getState();
+  const [fps, setFps] = useState<ExportFps>(30);
+  const [quality, setQuality] = useState<ExportQuality>('high');
+  const fileInput = useRef<HTMLInputElement>(null);
+  const size = EXPORT_SIZES[project.settings.aspect];
+  const frames = Math.round(project.settings.duration * fps);
+  const webCodecs = supportsWebCodecs();
+
+  const importFile = async (file: File) => {
+    const text = await file.text();
+    if (/\.gpx$/i.test(file.name) || /<gpx[\s>]/i.test(text.slice(0, 2000))) {
+      const trips = tripsFromGpx(parseGpx(text));
+      if (trips.length === 0) {
+        showToast('That GPX file has no tracks, routes or waypoints to import.', 'error');
+        return;
+      }
+      addTrips(trips, false);
+      player.restart();
+      showToast(`Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}`, 'success');
+      return;
+    }
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      showToast('That file is neither a RouteReel JSON project nor a GPX file.', 'error');
+      return;
+    }
+    const imported = normalizeProject(data);
+    if (imported.trips.length === 0) {
+      showToast('That JSON file has no trips in it.', 'error');
+      return;
+    }
+    loadProject(imported);
+    player.restart();
+    showToast(`Opened ${imported.name}`, 'success');
+  };
+
+  return (
+    <div>
+      <Section title="Video">
+        <div className="rounded-xl border border-white/10 bg-white/[0.04] p-3">
+          <div className="flex items-baseline justify-between">
+            <span className="text-lg font-bold tabular-nums text-white">
+              {size.width}×{size.height}
+            </span>
+            <span className="text-xs text-zinc-400">
+              {project.settings.aspect} · {project.settings.duration}s · {frames} frames
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div>
+              <span className="mb-1 block text-xs text-zinc-400">Frame rate</span>
+              <Segmented
+                label="Frame rate"
+                value={fps}
+                options={[
+                  { value: 30, label: '30 fps' },
+                  { value: 60, label: '60 fps' },
+                ]}
+                onChange={setFps}
+              />
+            </div>
+            <div>
+              <span className="mb-1 block text-xs text-zinc-400">Quality</span>
+              <Segmented
+                label="Quality"
+                value={quality}
+                options={[
+                  { value: 'standard', label: 'Std' },
+                  { value: 'high', label: 'High' },
+                  { value: 'max', label: 'Max' },
+                ]}
+                onChange={setQuality}
+              />
+            </div>
+          </div>
+          <Button variant="primary" size="lg" className="mt-3 w-full" data-action="export-video" onClick={() => void startExport(fps, quality)}>
+            <Film size={17} />
+            Export {webCodecs ? 'MP4' : 'video'}
+          </Button>
+          <p className="mt-2 text-xs leading-relaxed text-zinc-500">
+            {webCodecs
+              ? 'Rendered frame by frame in your browser, so the result is smooth even on a slow device. No watermark, no upload.'
+              : 'This browser has no WebCodecs encoder, so RouteReel records the animation in real time as WebM instead. Keep this tab visible while it records.'}
+          </p>
+        </div>
+      </Section>
+
+      <Section title="Share">
+        <Button
+          className="w-full"
+          onClick={async () => {
+            const ok = await copyText(shareUrl(project));
+            showToast(ok ? 'Share link copied. The whole map is stored in the link.' : 'Could not copy the link.', ok ? 'success' : 'error');
+          }}
+        >
+          <Link2 size={15} />
+          Copy share link
+        </Button>
+        <p className="mt-1.5 text-xs text-zinc-500">Anyone with the link opens an editable copy. Nothing is stored on a server.</p>
+      </Section>
+
+      <Section title="Project files">
+        <label className="mb-2 block">
+          <span className="mb-1 block text-xs text-zinc-400">Project name</span>
+          <TextInput value={project.name} maxLength={80} onChange={(e) => renameProject(e.target.value)} />
+        </label>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".json,.gpx,application/json,application/gpx+xml"
+          className="hidden"
+          data-action="import-file"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) await importFile(file);
+          }}
+        />
+        <div className="grid grid-cols-2 gap-2">
+          <Button onClick={() => fileInput.current?.click()} className="col-span-2">
+            <Upload size={15} />
+            Import GPX or JSON
+          </Button>
+          <Button onClick={() => downloadText(serializeProject(project), `${slug(project.name)}.json`, 'application/json')}>
+            <FileJson size={15} />
+            Save JSON
+          </Button>
+          <Button onClick={() => downloadText(toGpx(project), `${slug(project.name)}.gpx`, 'application/gpx+xml')}>
+            <MapPinned size={15} />
+            Save GPX
+          </Button>
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-zinc-500">
+          <Download size={12} className="mr-1 inline" />
+          GPX tracks are simplified on import and play back along the recorded line. JSON keeps every setting.
+        </p>
+      </Section>
+    </div>
+  );
+}

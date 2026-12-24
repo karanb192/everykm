@@ -1,0 +1,10 @@
+[
+  { "id": "rishikesh", "title": "Rishikesh weekend", "mode": "car", "stops": ["Delhi", "Haridwar", "Rishikesh"] },
+  { "id": "jaipur", "title": "Jaipur + Pushkar", "mode": "bus", "stops": ["Delhi", "Jaipur", "Pushkar"] },
+  { "id": "parvati", "title": "Kasol + Manali", "mode": "bus", "stops": ["Delhi", "Chandigarh", "Kasol", "Manali"] },
+  { "id": "spiti", "title": "The Spiti circuit", "mode": "motorcycle", "stops": ["Shimla", "Kalpa", "Tabo", "Kaza", "Manali"] },
+  { "id": "ladakh", "title": "Ladakh by road", "mode": "motorcycle", "stops": ["Manali", "Keylong", "Sarchu", "Leh", "Nubra Valley", "Pangong Tso"] },
+  { "id": "varanasi", "title": "Varanasi by train", "mode": "train", "stops": ["Delhi", "Lucknow", "Varanasi"] },
+  { "id": "sikkim", "title": "Darjeeling + Sikkim", "mode": "car", "stops": ["Siliguri", "Darjeeling", "Pelling", "Gangtok"] },
+  { "id": "goa", "title": "Goa, finally", "mode": "plane", "stops": ["Delhi", "Goa"], "track": false }
+]
