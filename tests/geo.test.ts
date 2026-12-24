@@ -198,6 +198,16 @@ describe('paths', () => {
     expect(nearestOnPath([], [0, 0])).toBeNull();
     expect(nearestOnPath([[5, 5]], [5, 6])!.km).toBeCloseTo(111.195, 2);
   });
+
+  it('snaps across the antimeridian and can search from a later segment', () => {
+    const crossing: LngLat[] = [[179, 0], [181, 0]];
+    const snap = nearestOnPath(crossing, [-180, 0.01])!;
+    expect(snap.t).toBeCloseTo(0.5, 6);
+    expect(snap.km).toBeLessThan(2);
+    const loop: LngLat[] = [[0, 0], [1, 0], [0, 0]];
+    expect(nearestOnPath(loop, [0.25, 0])!.index).toBe(0);
+    expect(nearestOnPath(loop, [0.25, 0], 1)!.index).toBe(1);
+  });
 });
 
 describe('mercator', () => {

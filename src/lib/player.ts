@@ -84,8 +84,9 @@ class Player {
   private tick = (now: number): void => {
     if (!this.snapshot.playing) return;
     this.raf = requestAnimationFrame(this.tick);
-    // A background tab can leave seconds between frames; never jump more than a tenth of a second.
-    const dt = Math.min(0.1, Math.max(0, (now - this.last) / 1000));
+    // A background tab can leave seconds between frames, so one step is capped. The cap is loose
+    // enough that a slow device still plays at the right speed, just with fewer frames.
+    const dt = Math.min(0.25, Math.max(0, (now - this.last) / 1000));
     this.last = now;
     if (this.stage?.isExporting) return;
     let time = this.snapshot.time + dt * this.snapshot.speed;

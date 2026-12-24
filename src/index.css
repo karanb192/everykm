@@ -19,6 +19,52 @@ body {
   overscroll-behavior: none;
 }
 
+/* dvh tracks the mobile browser chrome; vh is the fallback for browsers without it. */
+.rr-app {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.rr-preview-split {
+  height: 54vh;
+  height: 54dvh;
+}
+
+@media (min-width: 1024px) {
+  .rr-preview-split {
+    height: auto;
+  }
+}
+
+/* Fingers need bigger targets than a mouse pointer does. */
+@media (pointer: coarse) {
+  .rr-icon-button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .rr-icon-button.rr-compact {
+    min-width: 36px;
+    min-height: 36px;
+  }
+}
+
+.rr-dialog {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  max-width: min(28rem, calc(100vw - 1.5rem));
+  width: 100%;
+  overflow: visible;
+}
+
+.rr-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+}
+
 .rr-preview {
   background:
     radial-gradient(ellipse at 50% 0%, rgba(139, 92, 246, 0.1), transparent 60%),

@@ -18,6 +18,20 @@ await page.evaluate((patch) => window.routereel.store.getState().updateSettings(
 await page.evaluate(() => window.routereel.runtime.stage.whenSettled(60000));
 await page.click('[data-tab="export"]');
 if (fps === '60') await page.getByRole('radio', { name: '60 fps' }).click();
+
+// The preview must come back exactly where it was, both after a cancel and after a finished export.
+const PARKED = 2;
+const clocks = () => page.evaluate(() => ({ stage: window.routereel.runtime.stage.currentTime, player: window.routereel.player.getSnapshot().time, exporting: window.routereel.runtime.stage.isExporting }));
+await page.evaluate((t) => { window.routereel.player.pause(); window.routereel.player.seek(t); }, PARKED);
+await page.click('[data-action="export-video"]');
+await page.waitForFunction(() => /Frame [3-9]\d* of/.test(document.querySelector('[data-export-frames]')?.textContent ?? ''), null, { timeout: 180000 });
+const cancelAt = Date.now();
+await page.getByRole('button', { name: 'Cancel export' }).click();
+await page.waitForFunction(() => window.routereel.store.getState().exportState.status === 'idle', null, { timeout: 20000 });
+const afterCancel = await clocks();
+const cancelOk = Math.abs(afterCancel.stage - PARKED) < 0.01 && Math.abs(afterCancel.player - PARKED) < 0.01 && !afterCancel.exporting;
+console.log(`${cancelOk ? 'ok  ' : 'FAIL'} cancel stops within ${((Date.now() - cancelAt) / 1000).toFixed(1)}s and restores the preview ${JSON.stringify(afterCancel)}`);
+
 const started = Date.now();
 await page.click('[data-action="export-video"]');
 let lastLine = '';
@@ -46,6 +60,11 @@ if (state.status === 'done') {
   writeFileSync(path, Buffer.from(base64, 'base64'));
   console.log('saved', path);
 }
+const afterExport = await clocks();
+const restoreOk = Math.abs(afterExport.stage - PARKED) < 0.01 && Math.abs(afterExport.player - PARKED) < 0.01 && !afterExport.exporting;
+console.log(`${restoreOk ? 'ok  ' : 'FAIL'} finished export restores the preview ${JSON.stringify(afterExport)}`);
+const focusInside = await page.evaluate(() => !!document.activeElement?.closest('dialog'));
+console.log(`${focusInside ? 'ok  ' : 'FAIL'} keyboard focus is inside the export dialog`);
 console.log(logs.length ? `console errors:\n${logs.join('\n')}` : 'no console errors');
 await browser.close();
-process.exit(state.status === 'done' ? 0 : 1);
+process.exit(state.status === 'done' && cancelOk && restoreOk && focusInside && logs.length === 0 ? 0 : 1);

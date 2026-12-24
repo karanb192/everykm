@@ -22,7 +22,7 @@ RouteReel runs entirely in your browser. You add trips, pick a look, press Expor
   - Trip-by-Trip Terrain: one trip at a time along real roads, a live "km travelled in 2026" counter, a "Trip n of N" card and a round traveller avatar.
 - **A full editor on phone and desktop**
   - Add, rename, reorder and delete trips and stops. Undo and redo.
-  - Instant search over 1,794 bundled places (690 in India), with OpenStreetMap search as a fallback for anywhere else.
+  - Instant search over 1,794 bundled places (690 in India). For anywhere else, one tap searches OpenStreetMap.
   - Quick paste: type an itinerary and get a map (see below).
   - Eight transport modes: plane, train, car, motorcycle, bus, ship, walk and a custom avatar. Set one per trip or per leg.
   - "Follow roads" snaps a trip to real roads.
@@ -93,6 +93,10 @@ Browsers without a usable `VideoEncoder` fall back to `MediaRecorder`. That path
 
 A progress window shows the frame count and percentage, and has a cancel button. The file downloads as soon as it is ready.
 
+If a map tile fails to download, RouteReel retries it. Frames that still had tiles missing are counted and reported with the finished file, and an export stops with an error when tiles keep failing, so a broken connection cannot quietly produce a video with holes in it.
+
+The file is assembled in memory. The Export tab shows the expected size up front and refuses a size the device cannot hold safely (about 300 MB on phones, 700 MB elsewhere).
+
 ## Browser support
 
 | Browser | Preview | Export |
@@ -151,7 +155,7 @@ RouteReel uses only sources that work without an API key:
 | Satellite imagery | Esri World Imagery | © Esri, Maxar, Earthstar Geographics. See Esri's terms of use. |
 | Vector map (Dark Terrain, Classic Atlas, place names) | [OpenFreeMap](https://openfreemap.org) | OpenMapTiles schema. Data © OpenStreetMap contributors, ODbL. |
 | Elevation and hillshade | Mapzen Terrarium tiles on AWS Open Data | See the [Terrain Tiles attribution](https://github.com/tilezen/joerd/blob/master/docs/attribution.md). |
-| Place search fallback | Nominatim | © OpenStreetMap contributors. One request per second. |
+| Place search fallback | Nominatim | © OpenStreetMap contributors. Asked only on request, never while typing, and at most once a second. |
 | "Follow roads" | OSRM public demo server | © OpenStreetMap contributors. For light use only. |
 | Bundled places | [GeoNames](https://www.geonames.org) | CC BY 4.0, plus hand-entered treks, passes and regions. |
 

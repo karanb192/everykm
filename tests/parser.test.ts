@@ -16,7 +16,7 @@ describe('parseItinerary, single line', () => {
   });
 
   it('accepts many arrow styles', () => {
-    for (const arrow of ['->', '-->', '=>', '→', '➔', '>', ' to ', ' - ', ' – ', ' then ']) {
+    for (const arrow of ['->', '-->', '=>', '→', '➔', '>', ' to ', ' - ', ' then ']) {
       expect(names(`Delhi${arrow}Agra${arrow}Jaipur`)).toEqual([['Delhi', 'Agra', 'Jaipur']]);
     }
   });
@@ -26,6 +26,26 @@ describe('parseItinerary, single line', () => {
     expect(result.trips).toHaveLength(1);
     expect(result.trips[0].stops[1].name).toBe('London, United Kingdom');
     expect(result.trips[0].stops[1].place?.name).toBe('London');
+  });
+
+  it('keeps a country qualifier in the middle of a route', () => {
+    const result = parseItinerary('London -> Paris, France -> Rome', resolver);
+    expect(result.trips).toHaveLength(1);
+    expect(result.trips[0].stops.map((s) => s.place?.name)).toEqual(['London', 'Paris', 'Rome']);
+    expect(result.unresolved).toEqual([]);
+  });
+
+  it('still splits trips when the text after a comma is a real departure point', () => {
+    expect(names('London -> Paris, Paris -> Rome (train), Rome -> London')).toEqual([
+      ['London', 'Paris'],
+      ['Paris', 'Rome'],
+      ['Rome', 'London'],
+    ]);
+    expect(parseItinerary('London -> Paris, France -> Rome').trips).toHaveLength(2);
+  });
+
+  it('accepts en and em dashes as arrows', () => {
+    expect(names('Delhi \u2013 Agra \u2014 Jaipur')).toEqual([['Delhi', 'Agra', 'Jaipur']]);
   });
 
   it('splits on semicolons and pipes too', () => {

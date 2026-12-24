@@ -1,4 +1,4 @@
-import { haversineKm, nearestOnPath, pathLengthKm, simplifyPath, wrapLng } from './geo';
+import { haversineKm, nearestOnPath, pathLengthKm, simplifyPath, unwrapPath, wrapLng } from './geo';
 import { compileItinerary } from './itinerary';
 import { guessMode } from './modes';
 import { createStop, uid } from './project';
@@ -47,7 +47,8 @@ function decodeText(raw: string): string {
 
 function attr(tag: string, name: string): number {
   const m = tag.match(new RegExp(`\\b${name}\\s*=\\s*(["'])([^"']*)\\1`, 'i'));
-  return m ? Number(m[2]) : NaN;
+  // Number('') is 0, which would quietly place a broken point on the equator.
+  return m && m[2].trim() !== '' ? Number(m[2]) : NaN;
 }
 
 function childText(block: string, tag: string): string | undefined {
@@ -86,7 +87,8 @@ export function parseGpx(xml: string, options: GpxOptions = {}): GpxData {
   if (metadata) data.name = childText(metadata[1], 'name');
 
   const addTrack = (block: string, pointTag: string) => {
-    const raw = pointsIn(block, pointTag);
+    // Unwrapped first, so a track crossing the antimeridian is simplified as one continuous line.
+    const raw = unwrapPath(pointsIn(block, pointTag));
     if (raw.length < 2) return;
     const header = block.split(new RegExp(`<(?:trkseg|${pointTag})\\b`, 'i'))[0];
     const points = simplifyPath(raw, toleranceKm, maxPoints);
@@ -133,7 +135,7 @@ export function tripsFromGpx(data: GpxData): Trip[] {
       if (!snap || snap.km > WAYPOINT_SNAP_KM) continue;
       if (haversineKm(first, snap.point) < 0.05) startName = startName ?? w.name;
       else if (haversineKm(last, snap.point) < 0.05) endName = endName ?? w.name;
-      else along.push({ index: snap.index, t: snap.t, point: snap.point, place: { name: w.name, lat: snap.point[1], lng: snap.point[0] } });
+      else along.push({ index: snap.index, t: snap.t, point: snap.point, place: { name: w.name, lat: snap.point[1], lng: wrapLng(snap.point[0]) } });
     }
     along.sort((a, b) => a.index - b.index || a.t - b.t);
     // Stops become real vertices of the track so the traveller passes exactly through them.
@@ -144,9 +146,9 @@ export function tripsFromGpx(data: GpxData): Trip[] {
       while (next < along.length && along[next].index === k) points.push(along[next++].point);
     }
     const places: Place[] = [
-      { name: startName ?? 'Start', lat: first[1], lng: first[0] },
+      { name: startName ?? 'Start', lat: first[1], lng: wrapLng(first[0]) },
       ...along.map((a) => a.place),
-      { name: endName ?? 'Finish', lat: last[1], lng: last[0] },
+      { name: endName ?? 'Finish', lat: last[1], lng: wrapLng(last[0]) },
     ];
     const km = pathLengthKm(points);
     trips.push({

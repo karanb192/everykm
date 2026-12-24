@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SETTINGS,
+  LIMITS,
   createProject,
   decodePolyline,
   decodeProject,
@@ -128,6 +129,23 @@ describe('normalizeProject', () => {
       ['A', 10, 20, undefined],
       ['Stop', 11, 21, 'IN'],
     ]);
+  });
+
+  it('thins an oversized track without cutting off its end', () => {
+    const track = Array.from({ length: 12001 }, (_, i) => [i / 1000, Math.sin(i / 40) * 0.01]);
+    const p = normalizeProject({ trips: [{ stops: [{ name: 'A', lat: 0, lng: 0 }, { name: 'B', lat: 0, lng: 12 }], track }] });
+    const out = p.trips[0].track!;
+    expect(out.length).toBeLessThanOrEqual(LIMITS.maxTrackPoints);
+    expect(out.length).toBeGreaterThan(100);
+    expect(out[0]).toEqual([0, 0]);
+    expect(out[out.length - 1][0]).toBeCloseTo(12, 9);
+  });
+
+  it('drops track points that are not real numbers instead of turning them into zero', () => {
+    const p = normalizeProject({
+      trips: [{ stops: [{ name: 'A', lat: 0, lng: 1 }, { name: 'B', lat: 0, lng: 3 }], track: [[1, 0], [null, null], [false, true], ['', ''], ['2', '0'], [3, 0]] }],
+    });
+    expect(p.trips[0].track).toEqual([[1, 0], [2, 0], [3, 0]]);
   });
 
   it('repairs duplicate ids', () => {

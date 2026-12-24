@@ -139,6 +139,34 @@ describe('tripsFromGpx', () => {
   });
 });
 
+describe('GPX across the antimeridian', () => {
+  const xml = `<gpx>
+    <wpt lat="0" lon="180"><name>Date line</name></wpt>
+    <wpt lat="0" lon="0"><name>Greenwich</name></wpt>
+    <trk><trkseg><trkpt lat="0" lon="179"/><trkpt lat="0" lon="-179"/></trkseg></trk>
+  </gpx>`;
+
+  it('keeps the track continuous instead of going the long way round', () => {
+    const data = parseGpx(xml);
+    expect(data.tracks[0].points).toEqual([[179, 0], [181, 0]]);
+    const [t] = tripsFromGpx(data);
+    expect(compileItinerary(createProject([t])).trips[0].km).toBeCloseTo(222.39, 1);
+  });
+
+  it('snaps the waypoint on the date line and ignores the one on the far side of the world', () => {
+    const [t] = tripsFromGpx(parseGpx(xml));
+    expect(t.stops.map((s) => s.name)).toEqual(['Start', 'Date line', 'Finish']);
+    expect(t.stops.every((s) => Math.abs(s.lng) <= 180)).toBe(true);
+    expect(t.track).toHaveLength(3);
+  });
+
+  it('treats an empty coordinate attribute as invalid, not as zero', () => {
+    const data = parseGpx('<gpx><trk><trkseg><trkpt lat="10" lon="10"/><trkpt lat="" lon=""/><trkpt lat="11" lon="11"/></trkseg></trk><wpt lat="" lon="5"><name>x</name></wpt></gpx>', { toleranceKm: 0 });
+    expect(data.tracks[0].points).toEqual([[10, 10], [11, 11]]);
+    expect(data.waypoints).toEqual([]);
+  });
+});
+
 describe('toGpx', () => {
   it('exports waypoints and tracks that parse back to the same route', () => {
     const project = createProject([trip([P.delhi, P.agra, P.jaipur], 'car', 'Golden <Triangle> & more'), trip([P.delhi, P.mumbai], 'plane')]);

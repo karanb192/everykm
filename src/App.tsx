@@ -106,18 +106,20 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      if (useStore.getState().exportState.status !== 'idle') return;
       const target = event.target as HTMLElement | null;
-      const typing = !!target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable);
-      if (useStore.getState().exportState.status === 'running') return;
+      const field = target?.closest('input, textarea, select, [contenteditable="true"]') as HTMLInputElement | null;
+      const typing = !!field && field.type !== 'range';
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
-        if (typing && (target as HTMLInputElement).type !== 'range') return;
+        if (typing) return;
         event.preventDefault();
         if (event.shiftKey) useStore.getState().redo();
         else useStore.getState().undo();
         return;
       }
-      if (typing && (target as HTMLInputElement).type !== 'range') return;
-      if (event.code === 'Space') {
+      // Space belongs to whatever control has focus. It only drives playback from the page itself.
+      const interactive = target?.closest('button, a, input, textarea, select, summary, [role="button"], [role="radio"], [role="tab"], [role="switch"], [role="option"]');
+      if (event.code === 'Space' && !interactive) {
         event.preventDefault();
         player.toggle();
       }
@@ -127,13 +129,13 @@ export default function App() {
   }, []);
 
   return (
-    <div className="flex h-dvh flex-col bg-zinc-950 text-zinc-100">
+    <div className="rr-app flex flex-col bg-zinc-950 text-zinc-100">
       <Header />
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section
           className={cx(
             'rr-preview relative flex min-h-0 flex-col lg:order-2 lg:h-auto lg:flex-1',
-            focusMode ? 'flex-1' : 'h-[54dvh] shrink-0 lg:shrink',
+            focusMode ? 'flex-1' : 'rr-preview-split shrink-0 lg:shrink',
           )}
         >
           <div className="flex min-h-0 flex-1 px-3 pt-3 lg:px-8 lg:pt-6">

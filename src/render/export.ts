@@ -1,5 +1,5 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import { EXPORT_SIZES } from '../engine';
+import { EXPORT_SIZES, type AspectRatio } from '../engine';
 import type { AssetStore } from './assets';
 import type { Stage } from './stage';
 
@@ -27,8 +27,11 @@ export interface ExportResult {
   width: number;
   height: number;
   fps: number;
+  /** Frames written. Exact for the frame-stepped export, a count of drawn samples for the recording fallback. */
   frames: number;
-  /** Frames that were encoded before every map tile had arrived. */
+  /** False for the real-time recording fallback, whose frame pacing depends on the device. */
+  frameAccurate: boolean;
+  /** Frames captured while map tiles were still missing or had failed to download. */
   incompleteFrames: number;
 }
 
@@ -40,9 +43,16 @@ export class ExportCancelled extends Error {
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
 
 const BITS_PER_PIXEL_FRAME: Record<ExportQuality, number> = { standard: 0.085, high: 0.14, max: 0.22 };
+const MB = 1024 * 1024;
+/** A frame that timed out waiting for tiles counts for more than one with a single failed tile. */
+const TIMEOUT_WEIGHT = 10;
+const BAD_STREAK_LIMIT = 40;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
+}
 
 function targetBitrate(width: number, height: number, fps: number, quality: ExportQuality): number {
   // 60 fps frames differ less from each other, so they need fewer bits apiece.
@@ -50,8 +60,23 @@ function targetBitrate(width: number, height: number, fps: number, quality: Expo
   return Math.round(clamp(width * height * fps * BITS_PER_PIXEL_FRAME[quality] * fpsFactor, 4_000_000, 40_000_000));
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, v));
+export interface ExportEstimate {
+  bytes: number;
+  limitBytes: number;
+  tooLarge: boolean;
+}
+
+/**
+ * The finished file is assembled in memory, so its size has to fit comfortably in the tab.
+ * Phones and low-memory laptops get a tighter ceiling.
+ */
+export function estimateExport(aspect: AspectRatio, seconds: number, fps: ExportFps, quality: ExportQuality): ExportEstimate {
+  const { width, height } = EXPORT_SIZES[aspect];
+  const bytes = (targetBitrate(width, height, fps, quality) * seconds) / 8;
+  const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+  const lowMemory = deviceMemory !== undefined ? deviceMemory <= 4 : window.matchMedia?.('(pointer: coarse)').matches === true;
+  const limitBytes = (lowMemory ? 300 : 700) * MB;
+  return { bytes, limitBytes, tooLarge: bytes > limitBytes };
 }
 
 type MuxerCodec = 'avc' | 'hevc' | 'vp9' | 'av1';
@@ -102,6 +127,51 @@ function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw new ExportCancelled();
 }
 
+/** Lets a cancel or a timeout interrupt a wait that has no cancellation of its own. */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal, timeoutMs?: number, what = 'A step'): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new ExportCancelled());
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+      clearTimeout(timer);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new ExportCancelled());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (timeoutMs) {
+      timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`${what} took too long.`));
+      }, timeoutMs);
+    }
+    promise.then(
+      (value) => {
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
+
+/** Waits for something nice to have. A timeout is ignored, a cancel is not. */
+async function optional(promise: Promise<unknown>, signal: AbortSignal, timeoutMs: number): Promise<void> {
+  try {
+    await abortable(promise, signal, timeoutMs);
+  } catch (error) {
+    if (error instanceof ExportCancelled) throw error;
+  }
+}
+
 function fileBase(stage: Stage): string {
   const name = stage.getProject().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'routereel';
   return `${name}-${stage.getProject().settings.aspect.replace(':', 'x')}`;
@@ -110,13 +180,21 @@ function fileBase(stage: Stage): string {
 /**
  * Renders the animation frame by frame, faster or slower than real time as the machine allows,
  * and encodes it with WebCodecs into an MP4. Falls back to real-time MediaRecorder capture
- * (WebM) in browsers without a usable VideoEncoder.
+ * (usually WebM) in browsers without a usable VideoEncoder.
  */
 export async function exportVideo(stage: Stage, assets: AssetStore, options: ExportOptions): Promise<ExportResult> {
-  const { width, height } = EXPORT_SIZES[stage.getProject().settings.aspect];
+  const settings = stage.getProject().settings;
+  const { width, height } = EXPORT_SIZES[settings.aspect];
   const { fps, signal, onProgress } = options;
   const total = Math.max(1, Math.round(stage.duration * fps));
   const bitrate = targetBitrate(width, height, fps, options.quality);
+
+  const estimate = estimateExport(settings.aspect, stage.duration, fps, options.quality);
+  if (estimate.tooLarge) {
+    throw new Error(
+      `This video would be about ${Math.round(estimate.bytes / MB)} MB, more than this device can safely build in memory. Choose a lower quality, 30 fps or a shorter length.`,
+    );
+  }
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -125,16 +203,23 @@ export async function exportVideo(stage: Stage, assets: AssetStore, options: Exp
   if (!ctx) throw new Error('Could not create a 2D canvas for export.');
 
   onProgress({ phase: 'preparing', frame: 0, total });
-  await assets.ready(stage.flagCodes());
-  if ('fonts' in document) await document.fonts.ready;
-  throwIfAborted(signal);
+  await optional(assets.ready(stage.flagCodes()), signal, 8000);
+  if ('fonts' in document) await optional(document.fonts.ready, signal, 5000);
+  const codec = await abortable(pickCodec(width, height, fps, bitrate), signal, 10000, 'Choosing a video codec').catch((error) => {
+    if (error instanceof ExportCancelled) throw error;
+    return null;
+  });
 
-  const codec = await pickCodec(width, height, fps, bitrate);
-  throwIfAborted(signal);
-  stage.beginExport();
   try {
-    if (codec) return await encodeWithWebCodecs(stage, canvas, ctx, codec, { ...options, total, width, height });
-    return await recordWithMediaRecorder(stage, canvas, ctx, { ...options, total, width, height, bitrate });
+    stage.beginExport();
+    const run: RunOptions = { ...options, total, width, height, bitrate };
+    const result = codec
+      ? await encodeWithWebCodecs(stage, canvas, ctx, codec, run)
+      : await recordWithMediaRecorder(stage, canvas, ctx, run);
+    // A cancel that lands during finalisation must not hand back a file.
+    throwIfAborted(signal);
+    if (result.blob.size === 0) throw new Error('The browser produced an empty video. Try again, or use a different browser.');
+    return result;
   } finally {
     stage.endExport();
   }
@@ -144,6 +229,7 @@ interface RunOptions extends ExportOptions {
   total: number;
   width: number;
   height: number;
+  bitrate: number;
 }
 
 async function encodeWithWebCodecs(
@@ -176,16 +262,26 @@ async function encodeWithWebCodecs(
     throwIfAborted(signal);
     if (failure) throw failure;
   };
+  const cancelled = () => signal.aborted;
 
   let incompleteFrames = 0;
+  let badStreak = 0;
   try {
     encoder.configure(codec.config);
     const frameDuration = 1_000_000 / fps;
     for (let i = 0; i < total; i++) {
       check();
-      const settled = await stage.renderForExport(i / fps);
+      const render = await stage.renderForExport(i / fps, { cancelled });
       check();
-      if (!settled) incompleteFrames += 1;
+      if (!render.settled || render.failedTiles > 0) {
+        incompleteFrames += 1;
+        badStreak += render.settled ? 1 : TIMEOUT_WEIGHT;
+        if (badStreak >= BAD_STREAK_LIMIT) {
+          throw new Error('Map tiles keep failing to load, so the video would have gaps in it. Check your connection and export again.');
+        }
+      } else {
+        badStreak = 0;
+      }
       stage.compose(ctx, width, height);
       const frame = new VideoFrame(canvas, { timestamp: Math.round(i * frameDuration), duration: Math.round(frameDuration) });
       try {
@@ -202,10 +298,11 @@ async function encodeWithWebCodecs(
       if (i % 3 === 0) await sleep(0);
     }
     onProgress({ phase: 'finalizing', frame: total, total });
-    await encoder.flush();
+    await abortable(encoder.flush(), signal, 120_000, 'Finishing the video');
     check();
     muxer.finalize();
   } finally {
+    // Closing also rejects a flush that a cancel interrupted.
     if (encoder.state !== 'closed') encoder.close();
   }
   return {
@@ -216,6 +313,7 @@ async function encodeWithWebCodecs(
     height,
     fps,
     frames: total,
+    frameAccurate: true,
     incompleteFrames,
   };
 }
@@ -226,65 +324,87 @@ async function recordWithMediaRecorder(
   stage: Stage,
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
-  o: RunOptions & { bitrate: number },
+  o: RunOptions,
 ): Promise<ExportResult> {
-  const { fps, total, width, height, signal, onProgress } = o;
+  const { fps, width, height, signal, onProgress } = o;
   if (typeof MediaRecorder !== 'function' || typeof canvas.captureStream !== 'function') {
     throw new Error('This browser supports neither WebCodecs nor MediaRecorder, so it cannot export video.');
   }
   const mimeType = RECORDER_TYPES.find((type) => MediaRecorder.isTypeSupported(type));
   if (!mimeType) throw new Error('This browser has no supported video recording format.');
+  const cancelled = () => signal.aborted;
 
   // Real-time capture cannot wait for tiles, so walk the timeline once first to warm the cache.
   const warmSteps = Math.max(2, Math.ceil(stage.duration * 3));
+  let coldSteps = 0;
   for (let i = 0; i <= warmSteps; i++) {
     throwIfAborted(signal);
-    await stage.renderForExport((i / warmSteps) * stage.duration, 6000);
+    const render = await stage.renderForExport((i / warmSteps) * stage.duration, { timeoutMs: 6000, cancelled });
+    if (!render.settled || render.failedTiles > 0) coldSteps += 1;
     onProgress({ phase: 'preparing', frame: i, total: warmSteps });
   }
+  throwIfAborted(signal);
 
   stage.renderNow(0);
   stage.compose(ctx, width, height);
   const stream = canvas.captureStream(fps);
-  const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: o.bitrate });
   const chunks: Blob[] = [];
-  recorder.ondataavailable = (event) => {
-    if (event.data.size > 0) chunks.push(event.data);
-  };
-  const stopped = new Promise<void>((resolve, reject) => {
-    recorder.onstop = () => resolve();
-    recorder.onerror = () => reject(new Error('The browser stopped the recording.'));
-  });
-
+  let samples = 0;
+  let recorder: MediaRecorder | null = null;
   try {
+    recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: o.bitrate });
+    let recorderError: Error | null = null;
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
+    };
+    const stopped = new Promise<void>((resolve) => {
+      recorder!.onstop = () => resolve();
+      recorder!.onerror = () => {
+        recorderError = new Error('The browser stopped the recording.');
+        resolve();
+      };
+    });
+
     recorder.start(500);
     const start = performance.now();
+    const expectedSamples = Math.max(1, Math.round(stage.duration * fps));
     for (;;) {
       throwIfAborted(signal);
+      if (recorderError) throw recorderError;
+      if (document.hidden) {
+        throw new Error('Recording stopped because this tab was hidden. Keep it visible and export again.');
+      }
       const elapsed = (performance.now() - start) / 1000;
       const time = Math.min(elapsed, stage.duration);
       stage.renderNow(time);
       stage.compose(ctx, width, height);
-      onProgress({ phase: 'recording', frame: Math.min(total, Math.round(time * fps)), total });
+      samples += 1;
+      onProgress({ phase: 'recording', frame: Math.min(expectedSamples, Math.round(time * fps)), total: expectedSamples });
       if (elapsed >= stage.duration + 0.15) break;
-      await nextFrame();
+      // A hidden tab stops animation frames; the timeout keeps the loop alive so it can notice.
+      await Promise.race([new Promise<number>((resolve) => requestAnimationFrame(resolve)), sleep(250)]);
     }
-    onProgress({ phase: 'finalizing', frame: total, total });
+    onProgress({ phase: 'finalizing', frame: expectedSamples, total: expectedSamples });
     recorder.stop();
-    await stopped;
+    await abortable(stopped, signal, 20_000, 'Finishing the recording');
+    if (recorderError) throw recorderError;
+    throwIfAborted(signal);
   } finally {
-    if (recorder.state !== 'inactive') recorder.stop();
+    if (recorder && recorder.state !== 'inactive') recorder.stop();
     stream.getTracks().forEach((track) => track.stop());
   }
+
   const isMp4 = mimeType.startsWith('video/mp4');
+  const achieved = Math.max(1, Math.round(samples / Math.max(0.1, stage.duration)));
   return {
     blob: new Blob(chunks, { type: mimeType.split(';')[0] }),
     filename: `${fileBase(stage)}.${isMp4 ? 'mp4' : 'webm'}`,
-    format: `${isMp4 ? 'MP4' : 'WebM'} · real-time recording`,
+    format: `${isMp4 ? 'MP4' : 'WebM'} · recorded in real time at about ${Math.min(fps, achieved)} fps`,
     width,
     height,
     fps,
-    frames: total,
-    incompleteFrames: 0,
+    frames: samples,
+    frameAccurate: false,
+    incompleteFrames: coldSteps,
   };
 }

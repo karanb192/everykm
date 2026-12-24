@@ -79,10 +79,13 @@ export const MAP_STYLE_INFO: Record<MapStyleId, MapStyleInfo> = {
 
 type StyleSettings = Pick<Settings, 'mapStyle' | 'globe' | 'terrain3d' | 'terrainExaggeration' | 'showMapLabels'>;
 
-/** Changes whenever the MapLibre style has to be rebuilt. */
+/** Changes whenever the MapLibre style has to be rebuilt. Terrain height alone does not need a rebuild. */
 export function styleKey(s: StyleSettings, fade: boolean): string {
-  return [s.mapStyle, s.globe, s.terrain3d, s.terrain3d ? s.terrainExaggeration.toFixed(2) : 0, s.showMapLabels, fade].join('|');
+  return [s.mapStyle, s.globe, s.terrain3d, s.showMapLabels, fade].join('|');
 }
+
+/** Id of the DEM source that drives the 3D terrain mesh. */
+export const TERRAIN_SOURCE = 'terrain';
 
 // Every source below is free to use without an API key. OpenFreeMap serves OpenStreetMap data
 // in the OpenMapTiles schema; elevation is the Mapzen Terrarium set on AWS Open Data.
@@ -387,8 +390,8 @@ export function buildMapStyle(s: StyleSettings, fade: boolean): StyleSpecificati
   };
   if (s.terrain3d) {
     // A second DEM source for the 3D mesh: sharing one with hillshade causes visible seams.
-    style.sources.terrain = dem();
-    style.terrain = { source: 'terrain', exaggeration: s.terrainExaggeration };
+    style.sources[TERRAIN_SOURCE] = dem();
+    style.terrain = { source: TERRAIN_SOURCE, exaggeration: s.terrainExaggeration };
   }
   return style;
 }

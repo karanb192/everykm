@@ -633,11 +633,26 @@ function drawCountryReveal(f: HudFrame): void {
   if (!settings.showCountryReveal || state.tripIndex < 0) return;
   if (state.phase !== 'travel' && state.phase !== 'dwell') return;
   const trip = itinerary.trips[state.tripIndex];
-  const code = trip.newCountries[trip.newCountries.length - 1];
+  const span = Math.max(trip.km, 1e-6);
+  // Each first visit is announced around the moment the traveller gets there, so a trip through
+  // several new countries names every one of them in turn.
+  let code = '';
+  let alpha = 0;
+  for (const event of trip.countryEvents) {
+    const arrival = event.km >= trip.km - 1e-6;
+    const start = event.km <= 1e-6 ? 0.14 * span : event.km - (arrival ? 0.25 : 0.12) * span;
+    let a = smoothstep(start, start + 0.1 * span, state.tripKm);
+    if (arrival) {
+      if (state.phase === 'dwell') a *= 1 - smoothstep(0.7, 1, state.dwell);
+    } else {
+      a *= 1 - smoothstep(start + 0.34 * span, start + 0.44 * span, state.tripKm);
+    }
+    if (a > 0.01 && a >= alpha) {
+      alpha = a;
+      code = event.code;
+    }
+  }
   if (!code) return;
-  let alpha = smoothstep(0.5, 0.72, state.travel);
-  if (state.phase === 'dwell') alpha *= 1 - smoothstep(0.7, 1, state.dwell);
-  if (alpha <= 0.01) return;
   const name = f.countryName(code);
   const flag = settings.showFlags ? f.assets.flag(code) : null;
   ctx.font = font(800, 70);

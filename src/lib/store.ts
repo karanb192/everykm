@@ -24,6 +24,7 @@ export interface ExportFile {
   height: number;
   fps: number;
   frames: number;
+  frameAccurate: boolean;
   incompleteFrames: number;
 }
 
@@ -275,8 +276,32 @@ export const useStore = create<State>((set, get) => {
 });
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let unsaved = false;
+let warnedAboutStorage = false;
+
+/** Writes the project to local storage now. Called on a short delay and whenever the page is hidden. */
+export function flushSave(): void {
+  clearTimeout(saveTimer);
+  if (!unsaved) return;
+  unsaved = false;
+  if (!saveProject(useStore.getState().project) && !warnedAboutStorage) {
+    warnedAboutStorage = true;
+    useStore.getState().showToast('Your browser would not save this project. Use Save JSON on the Export tab to keep a copy.', 'error');
+  }
+}
+
 useStore.subscribe((state, previous) => {
   if (state.project === previous.project) return;
+  unsaved = true;
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => saveProject(state.project), 400);
+  saveTimer = setTimeout(flushSave, 400);
 });
+
+if (typeof window !== 'undefined') {
+  // The delayed save would be lost if the tab closed inside the delay.
+  window.addEventListener('pagehide', flushSave);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSave();
+  });
+  if (initial.notice) setTimeout(() => useStore.getState().showToast(initial.notice!, 'error'), 600);
+}

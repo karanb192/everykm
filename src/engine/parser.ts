@@ -29,7 +29,8 @@ export interface ParseResult {
 
 export type PlaceResolver = (name: string) => Place | undefined;
 
-const ARROW = /\s*(?:-+>|=+>|→|⟶|➔|➜|➝|➡\ufe0f?|»|>)\s*|\s+(?:to|then)\s+|\s+[-–—]\s+/i;
+// \u2013 and \u2014 are the en and em dash, which people type as arrows.
+const ARROW = /\s*(?:-+>|=+>|→|⟶|➔|➜|➝|➡\ufe0f?|»|>)\s*|\s+(?:to|then)\s+|\s+[-\u2013\u2014]\s+/i;
 const HAS_ARROW = new RegExp(ARROW.source, 'i');
 const HOME_LINE = /^(?:home|hub|base|from)\s*[:=]\s*(.+)$/i;
 const GENERIC_TITLE = /^(?:trip|day|leg|route|journey)\s*#?\d*$/i;
@@ -41,14 +42,24 @@ function titleCase(text: string): string {
   return text.toLowerCase().replace(/(^|[\s\-/(])([a-z\u00e0-\u024f])/g, (_, lead: string, ch: string) => lead + ch.toUpperCase());
 }
 
-function splitTrips(text: string): string[] {
+/** True when "…, piece" continues the place before the comma ("Paris, France") instead of starting a trip. */
+function isQualifier(current: string, piece: string, resolve?: PlaceResolver): boolean {
+  if (!resolve) return false;
+  const before = parseStop(current.split(ARROW).pop() ?? '')?.name;
+  const after = parseStop(piece.split(ARROW)[0] ?? '')?.name;
+  if (!before || !after) return false;
+  return resolve(`${before}, ${after}`) !== undefined;
+}
+
+function splitTrips(text: string, resolve?: PlaceResolver): string[] {
   const out: string[] = [];
   for (const line of text.split(/[\r\n;|]+/)) {
     const pieces = line.split(',');
     let current = '';
     for (const piece of pieces) {
-      // A comma starts a new trip only when what follows looks like a route of its own.
-      if (current && HAS_ARROW.test(piece) && HAS_ARROW.test(current)) {
+      // A comma starts a new trip only when what follows looks like a route of its own and is
+      // not a country or region qualifying the place just before it.
+      if (current && HAS_ARROW.test(piece) && HAS_ARROW.test(current) && !isQualifier(current, piece, resolve)) {
         out.push(current);
         current = piece;
       } else {
@@ -126,7 +137,7 @@ export function parseItinerary(text: string, resolve?: PlaceResolver): ParseResu
     result.trips.push(trip);
   };
 
-  for (const raw of splitTrips(text)) {
+  for (const raw of splitTrips(text, resolve)) {
     let line = raw.replace(BULLET, '').trim();
     if (!line) continue;
 

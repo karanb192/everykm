@@ -2,11 +2,11 @@ import { Download, FileJson, Film, Link2, MapPinned, Upload } from 'lucide-react
 import { useRef, useState } from 'react';
 import { EXPORT_SIZES, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
 import { shareUrl } from '../lib/boot';
-import { copyText, downloadText, downloadUrl } from '../lib/files';
+import { copyText, downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
 import { useStore } from '../lib/store';
-import { ExportCancelled, exportVideo, supportsWebCodecs, type ExportFps, type ExportQuality } from '../render/export';
+import { ExportCancelled, estimateExport, exportVideo, supportsWebCodecs, type ExportFps, type ExportQuality } from '../render/export';
 import { Button, Section, Segmented, TextInput } from './ui';
 
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'routereel';
@@ -49,6 +49,7 @@ export async function startExport(fps: ExportFps, quality: ExportQuality): Promi
         height: result.height,
         fps: result.fps,
         frames: result.frames,
+        frameAccurate: result.frameAccurate,
         incompleteFrames: result.incompleteFrames,
       },
     });
@@ -67,6 +68,7 @@ export function ExportPanel() {
   const size = EXPORT_SIZES[project.settings.aspect];
   const frames = Math.round(project.settings.duration * fps);
   const webCodecs = supportsWebCodecs();
+  const estimate = estimateExport(project.settings.aspect, project.settings.duration, fps, quality);
 
   const importFile = async (file: File) => {
     const text = await file.text();
@@ -137,10 +139,15 @@ export function ExportPanel() {
               />
             </div>
           </div>
-          <Button variant="primary" size="lg" className="mt-3 w-full" data-action="export-video" onClick={() => void startExport(fps, quality)}>
+          <Button variant="primary" size="lg" className="mt-3 w-full" data-action="export-video" disabled={estimate.tooLarge} onClick={() => void startExport(fps, quality)}>
             <Film size={17} />
             Export {webCodecs ? 'MP4' : 'video'}
           </Button>
+          <p className={estimate.tooLarge ? 'mt-2 text-xs text-amber-300' : 'mt-2 text-xs text-zinc-400'} data-export-estimate>
+            {estimate.tooLarge
+              ? `About ${formatBytes(estimate.bytes)}, which is more than this device can safely build in memory (${formatBytes(estimate.limitBytes)}). Lower the quality, use 30 fps or shorten the video.`
+              : `File size: about ${formatBytes(estimate.bytes)}`}
+          </p>
           <p className="mt-2 text-xs leading-relaxed text-zinc-500">
             {webCodecs
               ? 'Rendered frame by frame in your browser, so the result is smooth even on a slow device. No watermark, no upload.'
@@ -153,8 +160,10 @@ export function ExportPanel() {
         <Button
           className="w-full"
           onClick={async () => {
-            const ok = await copyText(shareUrl(project));
-            showToast(ok ? 'Share link copied. The whole map is stored in the link.' : 'Could not copy the link.', ok ? 'success' : 'error');
+            const link = shareUrl(project);
+            const ok = await copyText(link);
+            const long = link.length > 8000 ? ` It is long (${Math.round(link.length / 1000)}k characters), so some chat apps may cut it short; Save JSON is safer for big maps.` : '';
+            showToast(ok ? `Share link copied. The whole map is stored in the link.${long}` : 'Could not copy the link.', ok ? 'success' : 'error');
           }}
         >
           <Link2 size={15} />

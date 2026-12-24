@@ -1,4 +1,4 @@
-import { boundsOf, cumulativeKm, greatCircleArc, haversineKm, nearestPointIndex, unionBounds, unwrapPath } from './geo';
+import { boundsOf, cumulativeKm, greatCircleArc, haversineKm, nearestOnPath, unionBounds, unwrapPath } from './geo';
 import { paletteColor } from './palette';
 import type { Bounds, LngLat, Project, Settings, Stop, TransportMode, Trip } from './types';
 
@@ -31,6 +31,8 @@ export interface CompiledTrip {
   bounds: Bounds;
   /** Country codes this trip visits for the first time in the itinerary. */
   newCountries: string[];
+  /** The same first visits, with how far into the trip each one happens. */
+  countryEvents: Array<{ code: string; km: number }>;
 }
 
 export interface ItineraryStats {
@@ -84,16 +86,31 @@ export function routeLabel(trip: Trip): string {
 
 function compileTrack(trip: Trip): Pick<CompiledTrip, 'points' | 'cumKm' | 'stopIndex'> {
   const points = unwrapPath(trip.track!);
-  const cumKm = cumulativeKm(points);
   const last = trip.stops.length - 1;
   const stopIndex: number[] = [0];
+  let from = 0;
+  // Intermediate stops are projected onto the line in travel order and become vertices of it.
+  // Snapping to the nearest existing vertex would misplace a stop that sits inside a long segment.
   for (let i = 1; i < last; i++) {
-    const from = stopIndex[i - 1];
-    stopIndex.push(Math.min(points.length - 1, nearestPointIndex(points, stopPoint(trip.stops[i]), from)));
+    const snap = nearestOnPath(points, stopPoint(trip.stops[i]), from);
+    let index = from;
+    if (snap) {
+      if (snap.t <= 1e-6) index = snap.index;
+      else if (snap.t >= 1 - 1e-6) index = snap.index + 1;
+      else {
+        points.splice(snap.index + 1, 0, snap.point);
+        index = snap.index + 1;
+      }
+    }
+    index = clampIndex(index, stopIndex[i - 1], points.length - 1);
+    stopIndex.push(index);
+    from = Math.min(index, points.length - 2);
   }
   stopIndex.push(points.length - 1);
-  return { points, cumKm, stopIndex };
+  return { points, cumKm: cumulativeKm(points), stopIndex };
 }
+
+const clampIndex = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
 function compileArcs(trip: Trip, index: number, arc: number): Pick<CompiledTrip, 'points' | 'cumKm' | 'stopIndex'> {
   const points: LngLat[] = [];
@@ -149,6 +166,7 @@ function compileTrip(trip: Trip, index: number, settings: Settings): CompiledTri
     stopKm,
     bounds: boundsOf(points)!,
     newCountries: [],
+    countryEvents: [],
   };
 }
 
@@ -164,16 +182,27 @@ export function compileItinerary(project: Project): CompiledItinerary {
   let bounds: Bounds | null = null;
   let totalKm = 0;
   for (const compiled of trips) {
-    for (const stop of compiled.trip.stops) {
+    if (bounds) {
+      // Each trip is unwrapped on its own, so two trips either side of the antimeridian can end
+      // up a whole turn apart. Bring every trip into the same copy of the world as the rest.
+      const turns = Math.round(((bounds.west + bounds.east) / 2 - (compiled.bounds.west + compiled.bounds.east) / 2) / 360);
+      if (turns !== 0) {
+        const shift = 360 * turns;
+        compiled.points = compiled.points.map((p): LngLat => [p[0] + shift, p[1]]);
+        compiled.bounds = { ...compiled.bounds, west: compiled.bounds.west + shift, east: compiled.bounds.east + shift };
+      }
+    }
+    compiled.trip.stops.forEach((stop, k) => {
       places.add(placeKey(stop));
       if (stop.countryCode) {
         if (!seenCountries.has(stop.countryCode)) {
           seenCountries.add(stop.countryCode);
           compiled.newCountries.push(stop.countryCode);
+          compiled.countryEvents.push({ code: stop.countryCode, km: compiled.stopKm[k] });
         }
         if (stop.region) regions.add(`${stop.countryCode}:${stop.region.toLowerCase()}`);
       }
-    }
+    });
     const first = compiled.trip.stops[0];
     const key = placeKey(first);
     const entry = homeCounts.get(key) ?? { stop: first, count: 0 };

@@ -1,4 +1,4 @@
-import { clamp } from './geo';
+import { clamp, simplifyPath } from './geo';
 import { isTransportMode } from './modes';
 import { isHexColor } from './palette';
 import {
@@ -154,16 +154,25 @@ function normalizeStop(input: unknown): Stop | null {
   return stop;
 }
 
+function coordinate(value: unknown): number {
+  // Number(null), Number(false) and Number('') are all 0, so only real numbers and numeric text count.
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.trim() !== '') return Number(value);
+  return NaN;
+}
+
 function normalizeTrack(input: unknown): LngLat[] | undefined {
   if (!Array.isArray(input)) return undefined;
   const points: LngLat[] = [];
   for (const p of input) {
     if (!Array.isArray(p) || p.length < 2) continue;
-    const lng = Number(p[0]);
-    const lat = Number(p[1]);
+    const lng = coordinate(p[0]);
+    const lat = coordinate(p[1]);
     if (Number.isFinite(lng) && Number.isFinite(lat) && Math.abs(lat) <= 90 && Math.abs(lng) <= 540) points.push([lng, lat]);
   }
-  return points.length >= 2 ? points.slice(0, LIMITS.maxTrackPoints * 4) : undefined;
+  if (points.length < 2) return undefined;
+  // Oversized tracks are thinned, never cut short: the route must still reach its last stop.
+  return points.length > LIMITS.maxTrackPoints ? simplifyPath(points, 0.01, LIMITS.maxTrackPoints) : points;
 }
 
 export function normalizeTrip(input: unknown): Trip | null {

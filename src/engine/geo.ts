@@ -259,19 +259,26 @@ export interface PathSnap {
   km: number;
 }
 
-/** Closest point on a polyline (on its segments, not only its vertices) to `target`. */
-export function nearestOnPath(points: LngLat[], target: LngLat): PathSnap | null {
+/**
+ * Closest point on a polyline (on its segments, not only its vertices) to `target`.
+ * `fromSegment` restricts the search to segments at or after that index, which keeps stops in
+ * travel order. The target is compared against the world copy nearest each segment, so tracks
+ * that cross the antimeridian snap correctly.
+ */
+export function nearestOnPath(points: LngLat[], target: LngLat, fromSegment = 0): PathSnap | null {
   if (points.length === 0) return null;
   if (points.length === 1) return { index: 0, t: 0, point: points[0], km: haversineKm(points[0], target) };
   const kx = Math.cos(target[1] * RAD);
+  const start = clamp(Math.floor(fromSegment), 0, points.length - 2);
   let best: PathSnap | null = null;
-  for (let i = 0; i < points.length - 1; i++) {
+  for (let i = start; i < points.length - 1; i++) {
     const a = points[i];
     const b = points[i + 1];
+    const tx = target[0] + 360 * Math.round((a[0] - target[0]) / 360);
     const dx = (b[0] - a[0]) * kx;
     const dy = b[1] - a[1];
     const len2 = dx * dx + dy * dy;
-    const t = len2 > 0 ? clamp(((target[0] - a[0]) * kx * dx + (target[1] - a[1]) * dy) / len2, 0, 1) : 0;
+    const t = len2 > 0 ? clamp(((tx - a[0]) * kx * dx + (target[1] - a[1]) * dy) / len2, 0, 1) : 0;
     const point: LngLat = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
     const km = haversineKm(point, target);
     if (!best || km < best.km) best = { index: i, t, point, km };

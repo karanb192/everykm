@@ -38,6 +38,9 @@ function QuickPaste() {
       showToast(parsed.warnings[0] ?? 'Write trips as "Delhi -> Agra (train)", one per line or separated by commas.', 'error');
       return;
     }
+    // Lookups take a second per place. If the trips change meanwhile (a preset, an import, an
+    // edit), replacing them with this older request would throw that newer work away.
+    const tripsAtStart = useStore.getState().project.trips;
     const found: Record<string, Place | undefined> = {};
     try {
       for (const [i, query] of parsed.unresolved.entries()) {
@@ -52,6 +55,10 @@ function QuickPaste() {
     const missing = parsed.unresolved.filter((q) => !found[q]);
     if (trips.length === 0) {
       showToast(`Could not find ${missing.join(', ')}.`, 'error');
+      return;
+    }
+    if (replace && useStore.getState().project.trips !== tripsAtStart) {
+      showToast('Your trips changed while places were being looked up, so nothing was replaced. Press Build map again.', 'info');
       return;
     }
     addTrips(trips, replace);
@@ -126,9 +133,18 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
   const needsStops = trip.stops.length < 2;
 
   const snap = async () => {
+    const fingerprint = (stops: Trip['stops']) => stops.map((s) => `${s.lat},${s.lng}`).join('|');
+    const requested = fingerprint(trip.stops);
     setSnapping(true);
     try {
       const line = await snapToRoads(trip.stops.map((s): LngLat => [s.lng, s.lat]));
+      // The route belongs to the stops it was requested for. If they moved, were reordered or
+      // the trip is gone, attaching it now would draw the wrong road.
+      const current = useStore.getState().project.trips.find((t) => t.id === trip.id);
+      if (!current || fingerprint(current.stops) !== requested) {
+        showToast('The stops changed while the route was loading. Press Follow roads again.', 'info');
+        return;
+      }
       setTrack(trip.id, line);
       showToast('Route now follows real roads.', 'success');
     } catch (error) {
@@ -216,13 +232,13 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
                     </select>
                   </label>
                 )}
-                <IconButton label="Move stop up" disabled={i === 0} onClick={() => moveStop(trip.id, stop.id, -1)} className="!h-7 !w-7">
+                <IconButton label="Move stop up" disabled={i === 0} onClick={() => moveStop(trip.id, stop.id, -1)} className="rr-compact !h-7 !w-7">
                   <ChevronUp size={14} />
                 </IconButton>
-                <IconButton label="Move stop down" disabled={i === trip.stops.length - 1} onClick={() => moveStop(trip.id, stop.id, 1)} className="!h-7 !w-7">
+                <IconButton label="Move stop down" disabled={i === trip.stops.length - 1} onClick={() => moveStop(trip.id, stop.id, 1)} className="rr-compact !h-7 !w-7">
                   <ChevronDown size={14} />
                 </IconButton>
-                <IconButton label="Remove stop" onClick={() => removeStop(trip.id, stop.id)} className="!h-7 !w-7 hover:!text-rose-300">
+                <IconButton label="Remove stop" onClick={() => removeStop(trip.id, stop.id)} className="rr-compact !h-7 !w-7 hover:!text-rose-300">
                   <X size={14} />
                 </IconButton>
               </li>

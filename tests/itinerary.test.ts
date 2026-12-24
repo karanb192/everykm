@@ -95,6 +95,35 @@ describe('compiled geometry', () => {
     expect(c.legs[0].km + c.legs[1].km).toBeCloseTo(c.km, 9);
   });
 
+  it('places a stop that falls inside a long track segment at its true distance', () => {
+    const tracked = trip([
+      { name: 'A', lat: 0, lng: 0 },
+      { name: 'B', lat: 0, lng: 0.2 },
+      { name: 'C', lat: 0, lng: 1 },
+    ]);
+    tracked.track = [[0, 0], [1, 0]];
+    const c = compileItinerary(project([tracked])).trips[0];
+    expect(c.stopKm[0]).toBe(0);
+    expect(c.stopKm[1]).toBeCloseTo(22.24, 1);
+    expect(c.stopKm[2]).toBeCloseTo(111.195, 2);
+    expect(c.points).toHaveLength(3);
+    expect(c.km).toBeCloseTo(111.195, 2);
+  });
+
+  it('keeps stops in travel order on an out-and-back track', () => {
+    const tracked = trip([
+      { name: 'Home', lat: 0, lng: 0 },
+      { name: 'Out', lat: 0, lng: 0.5 },
+      { name: 'Turn', lat: 0, lng: 1 },
+      { name: 'Back', lat: 0, lng: 0.5 },
+      { name: 'Home', lat: 0, lng: 0 },
+    ]);
+    tracked.track = [[0, 0], [1, 0], [0, 0]];
+    const c = compileItinerary(project([tracked])).trips[0];
+    for (let i = 1; i < c.stopIndex.length; i++) expect(c.stopIndex[i]).toBeGreaterThan(c.stopIndex[i - 1]);
+    expect(c.stopKm.map((km) => Math.round(km))).toEqual([0, 56, 111, 167, 222]);
+  });
+
   it('draws straight great circles when the arc setting is zero', () => {
     const flat = compileItinerary(project([trip([P.delhi, P.mumbai])], { arc: 0 })).trips[0];
     expect(pathLengthKm(flat.points)).toBeCloseTo(flat.km, 3);
@@ -119,6 +148,25 @@ describe('itinerary metadata', () => {
     expect(compiled.stats.countryCodes).toEqual(['IN', 'NP']);
     expect(compiled.stats.regions).toBe(3);
     expect(compiled.home?.name).toBe('Delhi');
+  });
+
+  it('frames trips either side of the antimeridian in one copy of the world', () => {
+    const east = { name: 'East', lat: 0, lng: 179 };
+    const west = { name: 'West', lat: 0, lng: -179 };
+    const compiled = compileItinerary(project([trip([east, west]), trip([west, east])], { arc: 0 }));
+    expect(compiled.bounds!.east - compiled.bounds!.west).toBeCloseTo(2, 6);
+    expect(compiled.totalKm).toBeCloseTo(444.78, 1);
+    for (const t of compiled.trips) expect(t.bounds.west).toBeGreaterThanOrEqual(compiled.bounds!.west);
+  });
+
+  it('times each first country visit by the stop that reaches it', () => {
+    const compiled = compileItinerary(project([trip([P.london, P.paris, P.rome], 'train'), trip([P.rome, P.delhi], 'plane')]));
+    const [europe, india] = compiled.trips;
+    expect(europe.countryEvents.map((e) => e.code)).toEqual(['GB', 'FR', 'IT']);
+    expect(europe.countryEvents[0].km).toBe(0);
+    expect(europe.countryEvents[1].km).toBeCloseTo(europe.stopKm[1], 9);
+    expect(europe.countryEvents[2].km).toBeCloseTo(europe.km, 9);
+    expect(india.countryEvents).toEqual([{ code: 'IN', km: india.km }]);
   });
 
   it('records the countries each trip reaches first', () => {

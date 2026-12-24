@@ -18,14 +18,30 @@ import {
 import type { AssetStore } from './assets';
 import { drawBackdrop } from './backdrop';
 import { clearTextCache, drawHud, type ScreenPoint } from './hud';
-import { buildMapStyle, MAP_STYLE_INFO, styleKey } from './mapStyles';
+import { buildMapStyle, MAP_STYLE_INFO, styleKey, TERRAIN_SOURCE } from './mapStyles';
 
 const RAD = Math.PI / 180;
 /** Points closer to the camera plane than this fraction of the view distance are treated as hidden. */
 const NEAR_PLANE = 0.06;
 const RASTER_FADE_MS = 180;
 
+const MAX_TILE_RETRIES = 2;
+
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+interface TileErrorData {
+  sourceId?: string;
+  tile?: { tileID?: { key?: string | number } };
+  error?: { status?: number };
+}
+
+export interface FrameRender {
+  /** Every tile request for the frame finished before the timeout. */
+  settled: boolean;
+  /** Tile downloads that still failed after retries. */
+  failedTiles: number;
+  cancelled: boolean;
+}
 
 export interface StageOptions {
   assets: AssetStore;
@@ -57,6 +73,11 @@ export class Stage {
   private previewRatio = 1;
   private exporting = false;
   private destroyed = false;
+  private timeBeforeExport = 0;
+  /** Keys of tiles whose download failed, by source. A 404 is not a failure: the provider has no tile there. */
+  private failedTiles = new Map<string, Set<string>>();
+  /** Failed tiles that could not be retried. They count against every later frame of an export. */
+  private unrecoverableTiles = 0;
   tileErrors = 0;
 
   constructor(host: HTMLElement, project: Project, options: StageOptions) {
@@ -103,8 +124,17 @@ export class Stage {
       refreshExpiredTiles: false,
     });
     this.map.on('render', this.paintHud);
+    // A height change made while the style was still loading is applied once it is ready.
+    this.map.on('style.load', () => this.syncTerrain());
     this.map.on('error', (event) => {
       this.tileErrors += 1;
+      const data = event as unknown as TileErrorData;
+      const key = data.tile?.tileID?.key;
+      if (data.sourceId && key !== undefined && data.error?.status !== 404) {
+        const perSource = this.failedTiles.get(data.sourceId) ?? new Set<string>();
+        perSource.add(String(key));
+        this.failedTiles.set(data.sourceId, perSource);
+      }
       console.debug('[RouteReel] map error', event.error?.message ?? event);
     });
     this.backdrop.style.visibility = project.settings.globe ? 'visible' : 'hidden';
@@ -191,11 +221,34 @@ export class Stage {
     const key = styleKey(project.settings, true);
     if (key !== this.appliedStyle) {
       this.appliedStyle = key;
-      this.map.setStyle(buildMapStyle(project.settings, true), { diff: false });
+      this.replaceStyle();
+    } else {
+      this.syncTerrain();
     }
     this.backdrop.style.visibility = project.settings.globe ? 'visible' : 'hidden';
     this.time = clamp(this.time, 0, this.timeline.duration);
     this.applyTime();
+  }
+
+  private replaceStyle(): void {
+    // MapLibre keeps the old terrain object while a replacement style loads. A frame drawn in
+    // that gap pairs it with a style that has no projection yet and throws, so drop it first.
+    if (this.map.terrain) {
+      try {
+        this.map.setTerrain(null);
+      } catch {
+        // The outgoing style never finished loading, so it never installed terrain of its own.
+      }
+    }
+    this.map.setStyle(buildMapStyle(this.project.settings, true), { diff: false });
+  }
+
+  /** Applies a changed terrain height in place, without reloading the whole style. */
+  private syncTerrain(): void {
+    const { terrain3d, terrainExaggeration } = this.project.settings;
+    if (!terrain3d || !this.map.isStyleLoaded() || !this.map.getSource(TERRAIN_SOURCE)) return;
+    if (this.map.terrain?.exaggeration === terrainExaggeration) return;
+    this.map.setTerrain({ source: TERRAIN_SOURCE, exaggeration: terrainExaggeration });
   }
 
   /** `scale` is how large one logical pixel appears on screen. */
@@ -220,9 +273,7 @@ export class Stage {
   }
 
   private applyTime(): void {
-    this.state = sampleTimeline(this.timeline, this.itinerary, this.time);
-    const pose = cameraAt(this.itinerary, this.state, this.project.settings);
-    this.map.jumpTo({ center: pose.center, zoom: pose.zoom, pitch: pose.pitch, bearing: pose.bearing, padding: pose.padding });
+    this.moveTo(this.time);
     this.map.triggerRepaint();
   }
 
@@ -331,19 +382,59 @@ export class Stage {
     return this.isSettled();
   }
 
+  /** Number of tile downloads that failed and have not been recovered. */
+  failedTileCount(): number {
+    let count = this.unrecoverableTiles;
+    for (const tiles of this.failedTiles.values()) count += tiles.size;
+    return count;
+  }
+
+  /**
+   * Makes MapLibre download the failed tiles again. A failed tile is never re-requested while
+   * it stays in view, and `map.refreshTiles` marks it as drawable while it still has no data,
+   * which crashes the next draw of an elevation tile. Evicting the tile is the safe route: the
+   * next source update adds it back in its loading state. That uses an internal MapLibre
+   * method, so when it is missing the failure is kept on the books instead of forgotten.
+   */
+  private retryFailedTiles(): void {
+    const pending = this.failedTiles;
+    this.failedTiles = new Map();
+    const managers = (this.map.style as unknown as { tileManagers?: Record<string, { _removeTile?: (key: string) => void } | undefined> })
+      .tileManagers;
+    for (const [sourceId, keys] of pending) {
+      const manager = managers?.[sourceId];
+      if (typeof manager?._removeTile !== 'function') {
+        this.unrecoverableTiles += keys.size;
+        continue;
+      }
+      for (const key of keys) manager._removeTile(key);
+    }
+    // A camera update, even to the same pose, is what makes MapLibre look for missing tiles.
+    this.moveTo(this.time);
+  }
+
   beginExport(): void {
     this.exporting = true;
+    this.timeBeforeExport = this.time;
+    this.failedTiles = new Map();
+    this.unrecoverableTiles = 0;
     this.setRasterFade(0);
     this.map.setPixelRatio(MAP_SCALE);
   }
 
+  /** Restores the preview exactly as it was before the export, even if the export failed half way. */
   endExport(): void {
     if (!this.exporting) return;
     this.exporting = false;
     if (this.destroyed) return;
-    this.setRasterFade(RASTER_FADE_MS);
-    this.map.setPixelRatio(this.previewRatio);
-    this.resizeOverlays();
+    this.time = this.timeBeforeExport;
+    try {
+      this.setRasterFade(RASTER_FADE_MS);
+      this.map.setPixelRatio(this.previewRatio);
+      this.resizeOverlays();
+    } catch (error) {
+      console.debug('[RouteReel] could not fully restore the preview', error);
+    }
     const pending = this.pendingProject;
     this.pendingProject = null;
     if (pending) this.setProject(pending);
@@ -351,36 +442,52 @@ export class Stage {
   }
 
   private setRasterFade(ms: number): void {
+    // setPaintProperty throws while a style is still loading; fading is cosmetic, so skip it then.
+    if (!this.map.isStyleLoaded()) return;
     for (const layer of this.map.getStyle()?.layers ?? []) {
       if (layer.type === 'raster') this.map.setPaintProperty(layer.id, 'raster-fade-duration', ms);
     }
   }
 
-  /**
-   * Moves to `time` and renders synchronously, waiting for every tile the frame needs.
-   * `map.redraw()` is used instead of animation frames so a throttled tab cannot stall the export.
-   * Returns false if tiles were still missing when `timeoutMs` ran out.
-   */
-  async renderForExport(time: number, timeoutMs = 12000): Promise<boolean> {
+  private moveTo(time: number): void {
     this.time = clamp(time, 0, this.timeline.duration);
     this.state = sampleTimeline(this.timeline, this.itinerary, this.time);
     const pose = cameraAt(this.itinerary, this.state, this.project.settings);
     this.map.jumpTo({ center: pose.center, zoom: pose.zoom, pitch: pose.pitch, bearing: pose.bearing, padding: pose.padding });
-    const deadline = performance.now() + timeoutMs;
+  }
+
+  /**
+   * Moves to `time` and renders synchronously, waiting for every tile the frame needs.
+   * `map.redraw()` is used instead of animation frames so a throttled tab cannot stall the export.
+   * MapLibre reports a view as loaded even when some of its tiles failed to download, so failed
+   * tiles are tracked separately and retried before the frame is accepted.
+   */
+  async renderForExport(time: number, options: { timeoutMs?: number; cancelled?: () => boolean } = {}): Promise<FrameRender> {
+    this.moveTo(time);
+    const deadline = performance.now() + (options.timeoutMs ?? 12000);
+    let retries = 0;
     for (;;) {
       this.map.redraw();
-      if (this.isSettled()) return true;
-      if (this.destroyed || performance.now() > deadline) return false;
+      if (this.destroyed || options.cancelled?.()) return { settled: false, failedTiles: this.failedTileCount(), cancelled: true };
+      if (this.isSettled()) {
+        if (this.failedTileCount() > 0 && retries < MAX_TILE_RETRIES && performance.now() < deadline) {
+          retries += 1;
+          await sleep(300 * retries);
+          this.retryFailedTiles();
+          continue;
+        }
+        // One more pass lets label placement catch up with tiles that arrived during the last draw.
+        this.map.redraw();
+        return { settled: true, failedTiles: this.failedTileCount(), cancelled: false };
+      }
+      if (performance.now() > deadline) return { settled: false, failedTiles: this.failedTileCount(), cancelled: false };
       await sleep(16);
     }
   }
 
   /** Renders the current frame without waiting for tiles. Used by the real-time recording fallback. */
   renderNow(time: number): void {
-    this.time = clamp(time, 0, this.timeline.duration);
-    this.state = sampleTimeline(this.timeline, this.itinerary, this.time);
-    const pose = cameraAt(this.itinerary, this.state, this.project.settings);
-    this.map.jumpTo({ center: pose.center, zoom: pose.zoom, pitch: pose.pitch, bearing: pose.bearing, padding: pose.padding });
+    this.moveTo(time);
     this.map.redraw();
   }
 
