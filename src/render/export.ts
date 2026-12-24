@@ -318,7 +318,8 @@ async function encodeWithWebCodecs(
   };
 }
 
-const RECORDER_TYPES = ['video/mp4;codecs=avc1.640028', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+// WebM first: it is the recording format Chrome and Firefox handle best. Safari only offers MP4.
+const RECORDER_TYPES = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm', 'video/mp4;codecs=avc1.640028', 'video/mp4'];
 
 async function recordWithMediaRecorder(
   stage: Stage,
@@ -347,7 +348,22 @@ async function recordWithMediaRecorder(
 
   stage.renderNow(0);
   stage.compose(ctx, width, height);
-  const stream = canvas.captureStream(fps);
+  // With a rate of 0 the stream takes a frame only when asked, so every frame that is drawn is
+  // recorded. Left to sample by itself, the browser grabs almost nothing from a canvas that is
+  // not on the page while the main thread is busy rendering.
+  const manual = canvas.captureStream(0);
+  const manualTrack = manual.getVideoTracks()[0] as (MediaStreamTrack & { requestFrame?: () => void }) | undefined;
+  const pushFrame =
+    typeof manualTrack?.requestFrame === 'function'
+      ? () => manualTrack.requestFrame!()
+      : typeof (manual as MediaStream & { requestFrame?: () => void }).requestFrame === 'function'
+        ? () => (manual as MediaStream & { requestFrame: () => void }).requestFrame()
+        : null;
+  let stream = manual;
+  if (!pushFrame) {
+    manual.getTracks().forEach((track) => track.stop());
+    stream = canvas.captureStream(fps);
+  }
   const chunks: Blob[] = [];
   let samples = 0;
   let recorder: MediaRecorder | null = null;
@@ -366,6 +382,7 @@ async function recordWithMediaRecorder(
     });
 
     recorder.start(500);
+    pushFrame?.();
     const start = performance.now();
     const expectedSamples = Math.max(1, Math.round(stage.duration * fps));
     for (;;) {
@@ -378,6 +395,7 @@ async function recordWithMediaRecorder(
       const time = Math.min(elapsed, stage.duration);
       stage.renderNow(time);
       stage.compose(ctx, width, height);
+      pushFrame?.();
       samples += 1;
       onProgress({ phase: 'recording', frame: Math.min(expectedSamples, Math.round(time * fps)), total: expectedSamples });
       if (elapsed >= stage.duration + 0.15) break;

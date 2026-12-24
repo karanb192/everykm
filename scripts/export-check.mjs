@@ -9,6 +9,8 @@ const browser = await chromium.launch({
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--no-sandbox'],
 });
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+// NO_WEBCODECS=1 hides the encoder so the MediaRecorder fallback is exercised instead.
+if (process.env.NO_WEBCODECS) await page.addInitScript(() => { delete window.VideoEncoder; });
 const logs = [];
 page.on('console', (m) => { if (m.type() === 'error') logs.push(m.text()); });
 page.on('pageerror', (e) => logs.push(`pageerror ${e.message}`));
@@ -24,7 +26,9 @@ const PARKED = 2;
 const clocks = () => page.evaluate(() => ({ stage: window.everykm.runtime.stage.currentTime, player: window.everykm.player.getSnapshot().time, exporting: window.everykm.runtime.stage.isExporting }));
 await page.evaluate((t) => { window.everykm.player.pause(); window.everykm.player.seek(t); }, PARKED);
 await page.click('[data-action="export-video"]');
-await page.waitForFunction(() => /Frame [3-9]\d* of/.test(document.querySelector('[data-export-frames]')?.textContent ?? ''), null, { timeout: 180000 });
+// The real-time fallback is over in seconds, so it is cancelled during its warm-up steps instead.
+const cancelWhen = process.env.NO_WEBCODECS ? 'Step [2-9]\\d* of' : 'Frame [3-9]\\d* of';
+await page.waitForFunction((pattern) => new RegExp(pattern).test(document.querySelector('[data-export-frames]')?.textContent ?? ''), cancelWhen, { timeout: 180000 });
 const cancelAt = Date.now();
 await page.getByRole('button', { name: 'Cancel export' }).click();
 await page.waitForFunction(() => window.everykm.store.getState().exportState.status === 'idle', null, { timeout: 20000 });
