@@ -73,7 +73,7 @@ for (const trip of trips) {
   for (let i = 0; i < trip.stops.length - 1; i++) {
     const [a, b] = [place(trip.stops[i]), place(trip.stops[i + 1])];
     const url = `https://router.project-osrm.org/route/v1/driving/${a.join(',')};${b.join(',')}?overview=full&geometries=polyline`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'routereel-preset-builder' } });
+    const res = await fetch(url, { headers: { 'User-Agent': 'everykm-preset-builder' } });
     const json = await res.json();
     if (json.code !== 'Ok') throw new Error(`${trip.id} leg ${i}: ${json.code} ${json.message ?? ''}`);
     const leg = simplify(decode(json.routes[0].geometry), TOLERANCE_KM);

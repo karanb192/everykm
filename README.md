@@ -1,8 +1,8 @@
-# RouteReel
+# EveryKM
 
 Turn your trips into an animated map video. Free, open source, no watermark, no account, no API key.
 
-RouteReel runs entirely in your browser. You add trips, pick a look, press Export and get a 1080p MP4 ready for Reels, Shorts or YouTube. Nothing is uploaded.
+EveryKM runs entirely in your browser. You add trips, pick a look, press Export and get a 1080p MP4 ready for Reels, Shorts or YouTube. Nothing is uploaded.
 
 ![Globe Hub Recap preset on desktop](screenshots/desktop-preset1-globe.png)
 
@@ -52,6 +52,16 @@ npm run preview    # serve dist/ on http://localhost:4173
 
 `dist/` is a static site with relative paths. Host it anywhere, a GitHub Pages project site included.
 
+Browser checks run against a served build with Chrome (set `CHROME_PATH` if it is not at `/usr/bin/google-chrome`):
+
+```bash
+npm run build && npm run preview &
+npm run screenshots                     # the three images in screenshots/, with page checks
+node scripts/e2e-check.mjs              # editor flows: presets, paste, search, import, share, undo
+node scripts/export-check.mjs "http://localhost:4173/?preset=terrain" /tmp/everykm-test
+node scripts/export-failure-check.mjs   # exports against a dead and a flaky tile server
+```
+
 ## Quick paste
 
 Paste trips on one line, separated by commas:
@@ -76,7 +86,7 @@ Varanasi (train)
 Goa (flight)
 ```
 
-Arrows can be `->`, `=>`, `→`, `>`, `to`, `then` or a dash with spaces. Transport words such as flight, train, car, bike, bus, ferry and trek are understood, and so are emoji. Places the bundled list does not know are looked up on OpenStreetMap. If you give no transport, RouteReel guesses from the distance.
+Arrows can be `->`, `=>`, `→`, `>`, `to`, `then` or a dash with spaces. Transport words such as flight, train, car, bike, bus, ferry and trek are understood, and so are emoji. Places the bundled list does not know are looked up on OpenStreetMap. If you give no transport, EveryKM guesses from the distance.
 
 ## How export works
 
@@ -93,7 +103,7 @@ Browsers without a usable `VideoEncoder` fall back to `MediaRecorder`. That path
 
 A progress window shows the frame count and percentage, and has a cancel button. The file downloads as soon as it is ready.
 
-If a map tile fails to download, RouteReel retries it. Frames that still had tiles missing are counted and reported with the finished file, and an export stops with an error when tiles keep failing, so a broken connection cannot quietly produce a video with holes in it.
+If a map tile fails to download, EveryKM retries it. Frames that still had tiles missing are counted and reported with the finished file, and an export stops with an error when tiles keep failing, so a broken connection cannot quietly produce a video with holes in it.
 
 The file is assembled in memory. The Export tab shows the expected size up front and refuses a size the device cannot hold safely (about 300 MB on phones, 700 MB elsewhere).
 
@@ -148,7 +158,7 @@ The map is laid out at half the export size and rendered at a pixel ratio of 2 f
 
 ## Map data and credits
 
-RouteReel uses only sources that work without an API key:
+EveryKM uses only sources that work without an API key:
 
 | Layer | Source | Terms |
 | --- | --- | --- |
@@ -161,7 +171,7 @@ RouteReel uses only sources that work without an API key:
 
 CARTO's raster basemaps (Dark Matter, Voyager, Positron) are not used. As of December 2026 they return an "API key required" watermark on every request without a key, which rules them out for a key-free tool. The Dark Terrain and Classic Atlas styles are built on OpenFreeMap and open elevation data instead.
 
-**Credit the map providers when you publish a video.** The video itself carries no RouteReel branding. Map data still has licences, so add a credit in your caption, or switch on "Map credit line" under Style to print a small one in the video.
+**Credit the map providers when you publish a video.** The video itself carries no EveryKM branding. Map data still has licences, so add a credit in your caption, or switch on "Map credit line" under Style to print a small one in the video.
 
 Country and state borders leave out disputed and maritime segments.
 

@@ -93,7 +93,7 @@ export function StageView() {
         <div className="absolute inset-0 flex items-center justify-center p-6">
           <div className="max-w-sm rounded-2xl border border-rose-400/30 bg-rose-950/60 p-5 text-center">
             <p className="font-semibold text-rose-100">The map could not start</p>
-            <p className="mt-1 text-sm text-rose-200/80">RouteReel needs WebGL. Turn on hardware acceleration or try another browser.</p>
+            <p className="mt-1 text-sm text-rose-200/80">EveryKM needs WebGL. Turn on hardware acceleration or try another browser.</p>
             <p className="mt-2 text-xs text-rose-200/50">{failure}</p>
           </div>
         </div>

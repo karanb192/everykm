@@ -24,7 +24,7 @@ export function Transport() {
       <input
         type="range"
         aria-label="Timeline"
-        className="rr-range min-w-0 flex-1"
+        className="ek-range min-w-0 flex-1"
         style={{ ['--p' as string]: `${percent}%` }}
         min={0}
         max={duration}

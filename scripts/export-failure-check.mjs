@@ -22,16 +22,16 @@ async function run(name, shouldFail) {
     return route.continue();
   });
   await page.goto(`${base}?preset=terrain&t=0`, { waitUntil: 'load' });
-  await page.waitForFunction(() => !!window.routereel?.runtime.stage, null, { timeout: 30000 });
-  await page.evaluate(() => window.routereel.store.getState().updateSettings({ duration: 4, aspect: '1:1' }));
-  await page.evaluate(() => window.routereel.runtime.stage.whenSettled(30000));
+  await page.waitForFunction(() => !!window.everykm?.runtime.stage, null, { timeout: 30000 });
+  await page.evaluate(() => window.everykm.store.getState().updateSettings({ duration: 4, aspect: '1:1' }));
+  await page.evaluate(() => window.everykm.runtime.stage.whenSettled(30000));
   await page.click('[data-tab="export"]');
   const started = Date.now();
   await page.click('[data-action="export-video"]');
-  await page.waitForFunction(() => window.routereel.store.getState().exportState.status !== 'running', null, { timeout: 420000 });
+  await page.waitForFunction(() => window.everykm.store.getState().exportState.status !== 'running', null, { timeout: 420000 });
   const state = await page.evaluate(() => {
-    const s = window.routereel.store.getState().exportState;
-    const stage = window.routereel.runtime.stage;
+    const s = window.everykm.store.getState().exportState;
+    const stage = window.everykm.runtime.stage;
     return {
       status: s.status,
       message: s.status === 'error' ? s.message : undefined,

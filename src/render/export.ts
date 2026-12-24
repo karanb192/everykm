@@ -173,7 +173,7 @@ async function optional(promise: Promise<unknown>, signal: AbortSignal, timeoutM
 }
 
 function fileBase(stage: Stage): string {
-  const name = stage.getProject().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'routereel';
+  const name = stage.getProject().name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'everykm';
   return `${name}-${stage.getProject().settings.aspect.replace(':', 'x')}`;
 }
 

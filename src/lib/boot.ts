@@ -1,7 +1,7 @@
 import { decodeProject, encodeProject, normalizeProject, type Project } from '../engine';
 import { PRESETS, globeHubPreset } from '../presets';
 
-const STORAGE_KEY = 'routereel.project.v1';
+const STORAGE_KEY = 'everykm.project.v1';
 
 export interface BootOptions {
   project: Project;

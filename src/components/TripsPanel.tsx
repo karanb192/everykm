@@ -232,13 +232,13 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
                     </select>
                   </label>
                 )}
-                <IconButton label="Move stop up" disabled={i === 0} onClick={() => moveStop(trip.id, stop.id, -1)} className="rr-compact !h-7 !w-7">
+                <IconButton label="Move stop up" disabled={i === 0} onClick={() => moveStop(trip.id, stop.id, -1)} className="ek-compact !h-7 !w-7">
                   <ChevronUp size={14} />
                 </IconButton>
-                <IconButton label="Move stop down" disabled={i === trip.stops.length - 1} onClick={() => moveStop(trip.id, stop.id, 1)} className="rr-compact !h-7 !w-7">
+                <IconButton label="Move stop down" disabled={i === trip.stops.length - 1} onClick={() => moveStop(trip.id, stop.id, 1)} className="ek-compact !h-7 !w-7">
                   <ChevronDown size={14} />
                 </IconButton>
-                <IconButton label="Remove stop" onClick={() => removeStop(trip.id, stop.id)} className="rr-compact !h-7 !w-7 hover:!text-rose-300">
+                <IconButton label="Remove stop" onClick={() => removeStop(trip.id, stop.id)} className="ek-compact !h-7 !w-7 hover:!text-rose-300">
                   <X size={14} />
                 </IconButton>
               </li>

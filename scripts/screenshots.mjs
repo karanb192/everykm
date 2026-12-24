@@ -38,16 +38,16 @@ for (const shot of SHOTS) {
   });
 
   await page.goto(base + shot.query, { waitUntil: 'load' });
-  await page.waitForFunction(() => !!window.routereel?.runtime.stage, null, { timeout: 30000 });
-  if (shot.stageOnly) await page.evaluate(() => window.routereel.store.getState().setFocusMode(true));
+  await page.waitForFunction(() => !!window.everykm?.runtime.stage, null, { timeout: 30000 });
+  if (shot.stageOnly) await page.evaluate(() => window.everykm.store.getState().setFocusMode(true));
   await page.evaluate(() => document.fonts.ready);
-  const settled = await page.evaluate(() => window.routereel.runtime.stage.whenSettled(90000));
+  const settled = await page.evaluate(() => window.everykm.runtime.stage.whenSettled(90000));
   await page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => problems.push('network never went idle'));
-  await page.evaluate(() => window.routereel.runtime.stage.whenSettled(30000));
+  await page.evaluate(() => window.everykm.runtime.stage.whenSettled(30000));
   await page.waitForTimeout(700);
 
   const check = await page.evaluate(() => {
-    const { runtime, player } = window.routereel;
+    const { runtime, player } = window.everykm;
     const stage = runtime.stage;
     const source = stage.map.getCanvas();
     const probe = document.createElement('canvas');

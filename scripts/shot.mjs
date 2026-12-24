@@ -13,11 +13,11 @@ page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') 
 page.on('pageerror', (e) => logs.push(`[pageerror] ${e.message}`));
 page.on('requestfailed', (r) => logs.push(`[requestfailed] ${r.url().slice(0, 120)} ${r.failure()?.errorText}`));
 await page.goto(url, { waitUntil: 'load' });
-await page.waitForFunction(() => !!window.routereel?.runtime.stage, null, { timeout: 30000 });
-const settled = await page.evaluate(() => window.routereel.runtime.stage.whenSettled(60000));
+await page.waitForFunction(() => !!window.everykm?.runtime.stage, null, { timeout: 30000 });
+const settled = await page.evaluate(() => window.everykm.runtime.stage.whenSettled(60000));
 await page.waitForTimeout(600);
 const info = await page.evaluate(() => {
-  const s = window.routereel.runtime.stage;
+  const s = window.everykm.runtime.stage;
   return { settled: s.isSettled(), tileErrors: s.tileErrors, time: s.currentTime, duration: s.duration, canvas: [s.map.getCanvas().width, s.map.getCanvas().height] };
 });
 if (clip === 'stage') await page.locator('[data-stage]').screenshot({ path: out });

@@ -13,21 +13,21 @@ const logs = [];
 page.on('console', (m) => { if (m.type() === 'error') logs.push(m.text()); });
 page.on('pageerror', (e) => logs.push(`pageerror ${e.message}`));
 await page.goto(url, { waitUntil: 'load' });
-await page.waitForFunction(() => !!window.routereel?.runtime.stage, null, { timeout: 30000 });
-await page.evaluate((patch) => window.routereel.store.getState().updateSettings(JSON.parse(patch)), settingsPatch);
-await page.evaluate(() => window.routereel.runtime.stage.whenSettled(60000));
+await page.waitForFunction(() => !!window.everykm?.runtime.stage, null, { timeout: 30000 });
+await page.evaluate((patch) => window.everykm.store.getState().updateSettings(JSON.parse(patch)), settingsPatch);
+await page.evaluate(() => window.everykm.runtime.stage.whenSettled(60000));
 await page.click('[data-tab="export"]');
 if (fps === '60') await page.getByRole('radio', { name: '60 fps' }).click();
 
 // The preview must come back exactly where it was, both after a cancel and after a finished export.
 const PARKED = 2;
-const clocks = () => page.evaluate(() => ({ stage: window.routereel.runtime.stage.currentTime, player: window.routereel.player.getSnapshot().time, exporting: window.routereel.runtime.stage.isExporting }));
-await page.evaluate((t) => { window.routereel.player.pause(); window.routereel.player.seek(t); }, PARKED);
+const clocks = () => page.evaluate(() => ({ stage: window.everykm.runtime.stage.currentTime, player: window.everykm.player.getSnapshot().time, exporting: window.everykm.runtime.stage.isExporting }));
+await page.evaluate((t) => { window.everykm.player.pause(); window.everykm.player.seek(t); }, PARKED);
 await page.click('[data-action="export-video"]');
 await page.waitForFunction(() => /Frame [3-9]\d* of/.test(document.querySelector('[data-export-frames]')?.textContent ?? ''), null, { timeout: 180000 });
 const cancelAt = Date.now();
 await page.getByRole('button', { name: 'Cancel export' }).click();
-await page.waitForFunction(() => window.routereel.store.getState().exportState.status === 'idle', null, { timeout: 20000 });
+await page.waitForFunction(() => window.everykm.store.getState().exportState.status === 'idle', null, { timeout: 20000 });
 const afterCancel = await clocks();
 const cancelOk = Math.abs(afterCancel.stage - PARKED) < 0.01 && Math.abs(afterCancel.player - PARKED) < 0.01 && !afterCancel.exporting;
 console.log(`${cancelOk ? 'ok  ' : 'FAIL'} cancel stops within ${((Date.now() - cancelAt) / 1000).toFixed(1)}s and restores the preview ${JSON.stringify(afterCancel)}`);
@@ -36,7 +36,7 @@ const started = Date.now();
 await page.click('[data-action="export-video"]');
 let lastLine = '';
 for (;;) {
-  const status = await page.evaluate(() => window.routereel.store.getState().exportState.status);
+  const status = await page.evaluate(() => window.everykm.store.getState().exportState.status);
   if (status !== 'running') break;
   const line = await page.locator('[data-export-frames]').textContent().catch(() => '');
   if (line && line !== lastLine && /0 of| (\d*00|\d*50) of/.test(line)) console.log(line.trim());
@@ -44,7 +44,7 @@ for (;;) {
   await page.waitForTimeout(500);
 }
 const state = await page.evaluate(() => {
-  const s = window.routereel.store.getState().exportState;
+  const s = window.everykm.store.getState().exportState;
   return s.status === 'done' ? { status: s.status, file: s.file } : { status: s.status, message: s.message };
 });
 console.log(JSON.stringify(state), `in ${((Date.now() - started) / 1000).toFixed(1)}s`);

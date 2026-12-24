@@ -183,7 +183,7 @@ export function toGpx(project: Project): string {
   const itinerary = compileItinerary(project);
   const lines = [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<gpx version="1.1" creator="RouteReel" xmlns="http://www.topografix.com/GPX/1/1">',
+    '<gpx version="1.1" creator="EveryKM" xmlns="http://www.topografix.com/GPX/1/1">',
     `  <metadata><name>${escapeXml(project.name)}</name></metadata>`,
   ];
   const seen = new Set<string>();

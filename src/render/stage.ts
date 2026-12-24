@@ -135,7 +135,7 @@ export class Stage {
         perSource.add(String(key));
         this.failedTiles.set(data.sourceId, perSource);
       }
-      console.debug('[RouteReel] map error', event.error?.message ?? event);
+      console.debug('[EveryKM] map error', event.error?.message ?? event);
     });
     this.backdrop.style.visibility = project.settings.globe ? 'visible' : 'hidden';
     this.unsubscribeAssets = this.assets.onChange(() => this.repaint());
@@ -433,7 +433,7 @@ export class Stage {
       this.map.setPixelRatio(this.previewRatio);
       this.resizeOverlays();
     } catch (error) {
-      console.debug('[RouteReel] could not fully restore the preview', error);
+      console.debug('[EveryKM] could not fully restore the preview', error);
     }
     const pending = this.pendingProject;
     this.pendingProject = null;

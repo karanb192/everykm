@@ -50,7 +50,7 @@ export function IconButton({ label, active, className, type = 'button', children
       aria-label={label}
       title={label}
       className={cx(
-        'rr-icon-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition',
+        'ek-icon-button inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition',
         'disabled:opacity-30 disabled:pointer-events-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400',
         active ? 'bg-white/15 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white',
         className,
@@ -143,7 +143,7 @@ export function Slider({
       <input
         id={id}
         type="range"
-        className="rr-range"
+        className="ek-range"
         style={{ ['--p' as string]: `${percent}%` }}
         min={min}
         max={max}

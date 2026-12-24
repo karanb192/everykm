@@ -9,7 +9,7 @@ import { useStore } from '../lib/store';
 import { ExportCancelled, estimateExport, exportVideo, supportsWebCodecs, type ExportFps, type ExportQuality } from '../render/export';
 import { Button, Section, Segmented, TextInput } from './ui';
 
-const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'routereel';
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'everykm';
 
 export async function startExport(fps: ExportFps, quality: ExportQuality): Promise<void> {
   const { setExportState, exportState } = useStore.getState();
@@ -87,7 +87,7 @@ export function ExportPanel() {
     try {
       data = JSON.parse(text);
     } catch {
-      showToast('That file is neither a RouteReel JSON project nor a GPX file.', 'error');
+      showToast('That file is neither a EveryKM JSON project nor a GPX file.', 'error');
       return;
     }
     const imported = normalizeProject(data);
@@ -151,7 +151,7 @@ export function ExportPanel() {
           <p className="mt-2 text-xs leading-relaxed text-zinc-500">
             {webCodecs
               ? 'Rendered frame by frame in your browser, so the result is smooth even on a slow device. No watermark, no upload.'
-              : 'This browser has no WebCodecs encoder, so RouteReel records the animation in real time as WebM instead. Keep this tab visible while it records.'}
+              : 'This browser has no WebCodecs encoder, so EveryKM records the animation in real time as WebM instead. Keep this tab visible while it records.'}
           </p>
         </div>
       </Section>

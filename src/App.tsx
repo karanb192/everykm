@@ -28,7 +28,7 @@ function Header() {
   return (
     <header className="flex h-14 shrink-0 items-center gap-1.5 border-b border-white/10 bg-zinc-950 px-3 lg:gap-2 lg:px-5">
       <Logo />
-      <h1 className="text-[17px] font-extrabold tracking-tight text-white">RouteReel</h1>
+      <h1 className="text-[17px] font-extrabold tracking-tight text-white">EveryKM</h1>
       <span className="ml-1 hidden rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 sm:inline">
         Free · No watermark · MIT
       </span>
@@ -129,13 +129,13 @@ export default function App() {
   }, []);
 
   return (
-    <div className="rr-app flex flex-col bg-zinc-950 text-zinc-100">
+    <div className="ek-app flex flex-col bg-zinc-950 text-zinc-100">
       <Header />
       <main className="flex min-h-0 flex-1 flex-col lg:flex-row">
         <section
           className={cx(
-            'rr-preview relative flex min-h-0 flex-col lg:order-2 lg:h-auto lg:flex-1',
-            focusMode ? 'flex-1' : 'rr-preview-split shrink-0 lg:shrink',
+            'ek-preview relative flex min-h-0 flex-col lg:order-2 lg:h-auto lg:flex-1',
+            focusMode ? 'flex-1' : 'ek-preview-split shrink-0 lg:shrink',
           )}
         >
           <div className="flex min-h-0 flex-1 px-3 pt-3 lg:px-8 lg:pt-6">
@@ -176,7 +176,7 @@ export default function App() {
               </button>
             ))}
           </nav>
-          <div className="rr-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" role="tabpanel">
+          <div className="ek-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain" role="tabpanel">
             {tab === 'trips' && <TripsPanel />}
             {tab === 'style' && <StylePanel />}
             {tab === 'export' && <ExportPanel />}

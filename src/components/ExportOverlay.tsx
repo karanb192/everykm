@@ -38,7 +38,7 @@ export function ExportOverlay() {
   return (
     <dialog
       ref={dialog}
-      className="rr-dialog"
+      className="ek-dialog"
       aria-label="Video export"
       data-export-overlay={state.status}
       onCancel={(event) => {

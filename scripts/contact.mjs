@@ -8,7 +8,7 @@ import { chromium } from 'playwright-core';
 
 const [url, out, list = '0.05,0.2,0.35,0.5,0.65,0.8,0.92,1', columns = '4', settingsPatch = ''] = process.argv.slice(2);
 const times = list.split(',').map(Number);
-const dir = mkdtempSync(join(tmpdir(), 'rr-contact-'));
+const dir = mkdtempSync(join(tmpdir(), 'ek-contact-'));
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
   args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--no-sandbox'],
@@ -18,16 +18,16 @@ const logs = [];
 page.on('console', (m) => { if (m.type() === 'error') logs.push(m.text()); });
 page.on('pageerror', (e) => logs.push(`pageerror ${e.message}`));
 await page.goto(url, { waitUntil: 'load' });
-await page.waitForFunction(() => !!window.routereel?.runtime.stage, null, { timeout: 30000 });
+await page.waitForFunction(() => !!window.everykm?.runtime.stage, null, { timeout: 30000 });
 await page.evaluate((patch) => {
-  window.routereel.player.pause();
-  window.routereel.store.getState().setFocusMode(true);
-  if (patch) window.routereel.store.getState().updateSettings(JSON.parse(patch));
+  window.everykm.player.pause();
+  window.everykm.store.getState().setFocusMode(true);
+  if (patch) window.everykm.store.getState().updateSettings(JSON.parse(patch));
 }, settingsPatch);
 await page.waitForTimeout(500);
 for (const [i, t] of times.entries()) {
   await page.evaluate(async (p) => {
-    const { player, runtime } = window.routereel;
+    const { player, runtime } = window.everykm;
     player.seek(p * runtime.stage.duration);
     await runtime.stage.whenSettled(60000);
   }, t);

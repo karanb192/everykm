@@ -14,5 +14,5 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-// Small debugging and automation surface: `routereel.stage`, `routereel.player`, `routereel.store`.
-Object.assign(window, { routereel: { runtime, player, store: useStore } });
+// Small debugging and automation surface: `everykm.stage`, `everykm.player`, `everykm.store`.
+Object.assign(window, { everykm: { runtime, player, store: useStore } });
