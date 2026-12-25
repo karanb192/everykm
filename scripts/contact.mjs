@@ -4,15 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { launchChrome } from './browser.mjs';
 
 const [url, out, list = '0.05,0.2,0.35,0.5,0.65,0.8,0.92,1', columns = '4', settingsPatch = ''] = process.argv.slice(2);
 const times = list.split(',').map(Number);
 const dir = mkdtempSync(join(tmpdir(), 'ek-contact-'));
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--no-sandbox'],
-});
+const browser = await launchChrome();
 const page = await browser.newPage({ viewport: { width: 1500, height: 1000 }, deviceScaleFactor: 1 });
 const logs = [];
 page.on('console', (m) => { if (m.type() === 'error') logs.push(m.text()); });

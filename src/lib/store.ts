@@ -12,6 +12,7 @@ import {
 } from '../engine';
 import type { ExportProgress } from '../render/export';
 import { boot, saveProject } from './boot';
+import { dropEarlier, earlierProjects, keepEarlier, type EarlierProject } from './previous';
 
 export type Tab = 'trips' | 'style' | 'export';
 
@@ -50,8 +51,11 @@ interface State {
   focusMode: boolean;
   toast: Toast | null;
   exportState: ExportState;
+  /** Maps that were replaced as a whole and can be opened again. */
+  earlier: EarlierProject[];
 
   loadProject: (project: Project) => void;
+  openEarlier: (savedAt: number) => void;
   commit: (project: Project, coalesce?: string) => void;
   undo: () => void;
   redo: () => void;
@@ -117,10 +121,18 @@ export const useStore = create<State>((set, get) => {
     focusMode: false,
     toast: null,
     exportState: { status: 'idle' },
+    earlier: earlierProjects(),
 
     loadProject: (project) => {
       lastCoalesce = { key: '', at: 0 };
-      set((s) => ({ project, past: [...s.past, s.project].slice(-HISTORY_LIMIT), future: [], expanded: {} }));
+      set((s) => ({ project, past: [...s.past, s.project].slice(-HISTORY_LIMIT), future: [], expanded: {}, earlier: keepEarlier(s.project).list }));
+    },
+
+    openEarlier: (savedAt) => {
+      const entry = get().earlier.find((e) => e.savedAt === savedAt);
+      if (!entry) return;
+      get().loadProject(entry.project);
+      set({ earlier: dropEarlier(savedAt) });
     },
 
     commit: (project, coalesce) => {
@@ -186,6 +198,7 @@ export const useStore = create<State>((set, get) => {
 
     addTrips: (trips, replace) => {
       const { project, commit } = get();
+      if (replace) set({ earlier: keepEarlier(project).list });
       commit({ ...project, trips: replace ? trips : [...project.trips, ...trips] });
     },
 
@@ -303,5 +316,5 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushSave();
   });
-  if (initial.notice) setTimeout(() => useStore.getState().showToast(initial.notice!, 'error'), 600);
+  if (initial.notice) setTimeout(() => useStore.getState().showToast(initial.notice!, initial.noticeTone), 600);
 }

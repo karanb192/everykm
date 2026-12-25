@@ -1,12 +1,12 @@
 import { Download, FileJson, Film, Link2, MapPinned, Upload } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { EXPORT_SIZES, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
 import { shareUrl } from '../lib/boot';
 import { copyText, downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
 import { useStore } from '../lib/store';
-import { ExportCancelled, estimateExport, exportVideo, supportsWebCodecs, type ExportFps, type ExportQuality } from '../render/export';
+import { ExportCancelled, estimateExport, exportVideo, predictContainer, supportsWebCodecs, type ExportFps, type ExportQuality } from '../render/export';
 import { Button, Section, Segmented, TextInput } from './ui';
 
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'everykm';
@@ -61,7 +61,8 @@ export async function startExport(fps: ExportFps, quality: ExportQuality): Promi
 
 export function ExportPanel() {
   const project = useStore((s) => s.project);
-  const { loadProject, addTrips, showToast, renameProject } = useStore.getState();
+  const earlier = useStore((s) => s.earlier);
+  const { loadProject, openEarlier, addTrips, showToast, renameProject } = useStore.getState();
   const [fps, setFps] = useState<ExportFps>(30);
   const [quality, setQuality] = useState<ExportQuality>('high');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -69,6 +70,18 @@ export function ExportPanel() {
   const frames = Math.round(project.settings.duration * fps);
   const webCodecs = supportsWebCodecs();
   const estimate = estimateExport(project.settings.aspect, project.settings.duration, fps, quality);
+  const [container, setContainer] = useState<'mp4' | 'webm' | null>(null);
+  const aspect = project.settings.aspect;
+  useEffect(() => {
+    let current = true;
+    setContainer(null);
+    void predictContainer(aspect, fps, quality).then((found) => {
+      if (current) setContainer(found);
+    });
+    return () => {
+      current = false;
+    };
+  }, [aspect, fps, quality]);
 
   const importFile = async (file: File) => {
     const text = await file.text();
@@ -141,7 +154,7 @@ export function ExportPanel() {
           </div>
           <Button variant="primary" size="lg" className="mt-3 w-full" data-action="export-video" disabled={estimate.tooLarge} onClick={() => void startExport(fps, quality)}>
             <Film size={17} />
-            Export {webCodecs ? 'MP4' : 'video'}
+            Export {container === 'mp4' ? 'MP4' : container === 'webm' ? 'WebM' : 'video'}
           </Button>
           <p className={estimate.tooLarge ? 'mt-2 text-xs text-amber-300' : 'mt-2 text-xs text-zinc-400'} data-export-estimate>
             {estimate.tooLarge
@@ -207,6 +220,32 @@ export function ExportPanel() {
           <Download size={12} className="mr-1 inline" />
           GPX tracks are simplified on import and play back along the recorded line. JSON keeps every setting.
         </p>
+        {earlier.length > 0 && (
+          <div className="mt-3" data-earlier-maps>
+            <span className="mb-1 block text-xs text-zinc-400">Earlier maps</span>
+            <ul className="space-y-1.5">
+              {earlier.map((entry) => (
+                <li key={entry.savedAt} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-2.5 py-1.5">
+                  <span className="min-w-0 truncate text-xs text-zinc-300">
+                    {entry.project.name} · {entry.project.trips.length} trip{entry.project.trips.length === 1 ? '' : 's'} ·{' '}
+                    {new Date(entry.savedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                  </span>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      openEarlier(entry.savedAt);
+                      player.restart();
+                      showToast(`Opened ${entry.project.name}. The map you had open is kept here instead.`, 'success');
+                    }}
+                  >
+                    Open
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-xs text-zinc-500">Kept on this device when a link, a preset or an import replaced the map you had open.</p>
+          </div>
+        )}
       </Section>
     </div>
   );
