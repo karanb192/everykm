@@ -3,14 +3,11 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { gl, launchChrome, webglRenderer } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173/';
 const dir = mkdtempSync(join(tmpdir(), 'ek-e2e-'));
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--no-sandbox'],
-});
+const browser = await launchChrome();
 const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, acceptDownloads: true });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin });
 const page = await context.newPage();
@@ -32,6 +29,7 @@ const ready = async (p = page) => {
 
 await page.goto(base, { waitUntil: 'load' });
 await ready();
+console.log(`WebGL (${gl}): ${await webglRenderer(page)}`);
 let p = await project();
 check('first load opens Preset 1 on the satellite globe', p.settings.mapStyle === 'satellite-globe' && p.trips.length === 10);
 await page.waitForTimeout(1500);
@@ -180,6 +178,36 @@ await second.close();
 await page.reload({ waitUntil: 'load' });
 await ready();
 check('work is restored from local storage after a reload', (await project()).trips.length === 5);
+
+// A share link opened over saved work must not cost the user that work once an edit autosaves.
+const other = 'Other: Paris -> Rome (train)';
+const visitor = await context.newPage();
+await visitor.goto(base, { waitUntil: 'load' });
+await ready(visitor);
+await visitor.fill('textarea[aria-label="Paste an itinerary"]', other);
+await visitor.getByRole('button', { name: 'Build map' }).click();
+await visitor.waitForFunction(() => window.everykm.store.getState().project.trips.length === 1, null, { timeout: 15000 });
+const otherLink = await visitor.evaluate(() => window.everykm.store.getState().project).then(() => visitor.getByRole('button', { name: 'Copy share link' }).first().click()).then(() => visitor.evaluate(() => navigator.clipboard.readText()));
+check('pasting over a five-trip map keeps that map as an earlier map', (await visitor.evaluate(() => window.everykm.store.getState().earlier.map((e) => e.project.trips.length))).includes(5));
+await visitor.evaluate(() => window.everykm.store.getState().openEarlier(window.everykm.store.getState().earlier[0].savedAt));
+await visitor.waitForTimeout(600);
+await visitor.goto('about:blank');
+await visitor.goto(otherLink, { waitUntil: 'load' });
+await ready(visitor);
+await visitor.evaluate(() => window.everykm.store.getState().renameProject('Edited shared copy'));
+await visitor.waitForTimeout(700);
+await visitor.goto('about:blank');
+await visitor.goto(base, { waitUntil: 'load' });
+await ready(visitor);
+const afterLink = await visitor.evaluate(() => ({ open: window.everykm.store.getState().project.name, earlier: window.everykm.store.getState().earlier.map((e) => e.project.trips.length) }));
+check('a share link opened over saved work keeps that work as an earlier map', afterLink.open === 'Edited shared copy' && afterLink.earlier.includes(5), JSON.stringify(afterLink));
+await visitor.click('[data-tab="export"]');
+await visitor.locator('[data-earlier-maps] button').first().click();
+const restored = await visitor.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, earlier: window.everykm.store.getState().earlier.map((e) => e.project.name) }));
+check('opening an earlier map brings it back and keeps the one it replaced', restored.trips === 5 && restored.earlier.includes('Edited shared copy'), JSON.stringify(restored));
+await visitor.close();
+await page.reload({ waitUntil: 'load' });
+await ready();
 
 await page.click('[data-tab="export"]');
 await page.setInputFiles('input[data-action="import-file"]', jsonPath);

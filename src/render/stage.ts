@@ -416,7 +416,7 @@ export class Stage {
   beginExport(): void {
     this.exporting = true;
     this.timeBeforeExport = this.time;
-    this.failedTiles = new Map();
+    // Tiles that failed while previewing stay on the list, so the first frame downloads them again.
     this.unrecoverableTiles = 0;
     this.setRasterFade(0);
     this.map.setPixelRatio(MAP_SCALE);

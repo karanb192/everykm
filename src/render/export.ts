@@ -49,6 +49,14 @@ const MB = 1024 * 1024;
 /** A frame that timed out waiting for tiles counts for more than one with a single failed tile. */
 const TIMEOUT_WEIGHT = 10;
 const BAD_STREAK_LIMIT = 40;
+const TILES_KEEP_FAILING = 'Map tiles keep failing to load, so the video would have gaps in it. Check your connection and export again.';
+const ENCODER_STALL_MS = 30_000;
+/**
+ * The muxer holds every encoded chunk, then assembles the file from them, and the Blob handed to
+ * the download can copy it once more. So the tab needs about three times the file size at the peak.
+ */
+const PEAK_FACTOR = 3;
+const PEAK_BUDGET_MB = { lowMemory: 360, normal: 1500 };
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
@@ -67,7 +75,7 @@ export interface ExportEstimate {
 }
 
 /**
- * The finished file is assembled in memory, so its size has to fit comfortably in the tab.
+ * The finished file is assembled in memory, so its peak has to fit comfortably in the tab.
  * Phones and low-memory laptops get a tighter ceiling.
  */
 export function estimateExport(aspect: AspectRatio, seconds: number, fps: ExportFps, quality: ExportQuality): ExportEstimate {
@@ -75,7 +83,7 @@ export function estimateExport(aspect: AspectRatio, seconds: number, fps: Export
   const bytes = (targetBitrate(width, height, fps, quality) * seconds) / 8;
   const deviceMemory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
   const lowMemory = deviceMemory !== undefined ? deviceMemory <= 4 : window.matchMedia?.('(pointer: coarse)').matches === true;
-  const limitBytes = (lowMemory ? 300 : 700) * MB;
+  const limitBytes = ((lowMemory ? PEAK_BUDGET_MB.lowMemory : PEAK_BUDGET_MB.normal) * MB) / PEAK_FACTOR;
   return { bytes, limitBytes, tooLarge: bytes > limitBytes };
 }
 
@@ -121,6 +129,14 @@ async function pickCodec(width: number, height: number, fps: number, bitrate: nu
     }
   }
   return null;
+}
+
+/** The container Export will produce on this device, so the button can say so before it is pressed. */
+export async function predictContainer(aspect: AspectRatio, fps: ExportFps, quality: ExportQuality): Promise<'mp4' | 'webm'> {
+  const { width, height } = EXPORT_SIZES[aspect];
+  if (await pickCodec(width, height, fps, targetBitrate(width, height, fps, quality))) return 'mp4';
+  const recorded = typeof MediaRecorder === 'function' ? RECORDER_TYPES.find((type) => MediaRecorder.isTypeSupported(type)) : undefined;
+  return recorded?.startsWith('video/mp4') ? 'mp4' : 'webm';
 }
 
 function throwIfAborted(signal: AbortSignal): void {
@@ -277,7 +293,7 @@ async function encodeWithWebCodecs(
         incompleteFrames += 1;
         badStreak += render.settled ? 1 : TIMEOUT_WEIGHT;
         if (badStreak >= BAD_STREAK_LIMIT) {
-          throw new Error('Map tiles keep failing to load, so the video would have gaps in it. Check your connection and export again.');
+          throw new Error(TILES_KEEP_FAILING);
         }
       } else {
         badStreak = 0;
@@ -290,9 +306,11 @@ async function encodeWithWebCodecs(
         frame.close();
       }
       // Let the encoder catch up so frames do not pile up in memory.
+      const stalledAt = performance.now() + ENCODER_STALL_MS;
       while (encoder.encodeQueueSize > 4) {
         await sleep(4);
         check();
+        if (performance.now() > stalledAt) throw new Error('The video encoder stopped responding. Try a lower quality or another browser.');
       }
       onProgress({ phase: 'rendering', frame: i + 1, total });
       if (i % 3 === 0) await sleep(0);
@@ -345,6 +363,8 @@ async function recordWithMediaRecorder(
     onProgress({ phase: 'preparing', frame: i, total: warmSteps });
   }
   throwIfAborted(signal);
+  // The recording cannot wait for tiles, so a map that mostly failed to load here would be recorded as it is.
+  if (coldSteps > warmSteps / 2) throw new Error(TILES_KEEP_FAILING);
 
   stage.renderNow(0);
   stage.compose(ctx, width, height);
@@ -385,6 +405,7 @@ async function recordWithMediaRecorder(
     pushFrame?.();
     const start = performance.now();
     const expectedSamples = Math.max(1, Math.round(stage.duration * fps));
+    let lastDue = -1;
     for (;;) {
       throwIfAborted(signal);
       if (recorderError) throw recorderError;
@@ -393,11 +414,17 @@ async function recordWithMediaRecorder(
       }
       const elapsed = (performance.now() - start) / 1000;
       const time = Math.min(elapsed, stage.duration);
-      stage.renderNow(time);
-      stage.compose(ctx, width, height);
-      pushFrame?.();
-      samples += 1;
-      onProgress({ phase: 'recording', frame: Math.min(expectedSamples, Math.round(time * fps)), total: expectedSamples });
+      // Animation frames arrive at the display's rate (60 or 120 Hz), so draw only when the
+      // chosen frame rate is due. Otherwise a 30 fps export records 120 fps on a 120 Hz screen.
+      const due = Math.round(elapsed * fps);
+      if (due > lastDue) {
+        lastDue = due;
+        stage.renderNow(time);
+        stage.compose(ctx, width, height);
+        pushFrame?.();
+        samples += 1;
+        onProgress({ phase: 'recording', frame: Math.min(expectedSamples, Math.round(time * fps)), total: expectedSamples });
+      }
       if (elapsed >= stage.duration + 0.15) break;
       // A hidden tab stops animation frames; the timeout keeps the loop alive so it can notice.
       await Promise.race([new Promise<number>((resolve) => requestAnimationFrame(resolve)), sleep(250)]);

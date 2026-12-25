@@ -32,7 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   showEndCard: true,
   showCountryReveal: false,
   showMapLabels: false,
-  showCredit: false,
+  showCredit: true,
   cameraMode: 'follow',
   pitch: 35,
   orbit: 16,

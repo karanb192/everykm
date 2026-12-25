@@ -2,6 +2,8 @@
 
 Turn your trips into an animated map video. Free, open source, no watermark, no account, no API key.
 
+**Status: beta.** Tested in desktop Chrome. Phones, Safari and Firefox are not tested yet, so expect rough edges there and please open an issue.
+
 EveryKM runs entirely in your browser. You add trips, pick a look, press Export and get a 1080p MP4 ready for Reels, Shorts or YouTube. Nothing is uploaded.
 
 ![Globe Hub Recap preset on desktop](screenshots/desktop-preset1-globe.png)
@@ -52,7 +54,7 @@ npm run preview    # serve dist/ on http://localhost:4173
 
 `dist/` is a static site with relative paths. Host it anywhere, a GitHub Pages project site included.
 
-Browser checks run against a served build with Chrome (set `CHROME_PATH` if it is not at `/usr/bin/google-chrome`):
+Browser checks run against a served build with Chrome. They find Chrome on macOS and Linux (set `CHROME_PATH` for another binary). On macOS they render on the GPU; elsewhere they use software rendering. Set `GL=hardware` or `GL=software` to choose:
 
 ```bash
 npm run build && npm run preview &
@@ -171,7 +173,7 @@ EveryKM uses only sources that work without an API key:
 
 CARTO's raster basemaps (Dark Matter, Voyager, Positron) are not used. As of December 2026 they return an "API key required" watermark on every request without a key, which rules them out for a key-free tool. The Dark Terrain and Classic Atlas styles are built on OpenFreeMap and open elevation data instead.
 
-**Credit the map providers when you publish a video.** The video itself carries no EveryKM branding. Map data still has licences, so add a credit in your caption, or switch on "Map credit line" under Style to print a small one in the video.
+**Credit the map providers when you publish a video.** The video itself carries no EveryKM branding. Map data still has licences, so a small map credit line is printed in the video by default. If you switch it off under Style, add the credit in your caption.
 
 Country and state borders leave out disputed and maritime segments.
 
