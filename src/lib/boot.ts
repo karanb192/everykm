@@ -9,11 +9,6 @@ export interface BootOptions {
   pauseAt: number | null;
   /** Something the user should be told once the app is up. */
   notice: string | null;
-  /**
-   * The saved map, when a link or a preset opened something else over it. The first autosave
-   * would overwrite it, so that save keeps it as an earlier map first.
-   */
-  replacesSaved: Project | null;
 }
 
 /** Share links longer than this are not decoded. A full year of road tracks is a few thousand characters. */
@@ -42,22 +37,17 @@ export function boot(): BootOptions {
     params.delete('preset');
     const query = params.toString();
     window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
-    return { project: preset.build(), pauseAt, notice: null, replacesSaved: savedProject() };
+    return { project: preset.build(), pauseAt, notice: null };
   }
 
   if (/[#&]p=/.test(window.location.hash)) {
     const shared = projectFromHash();
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    if (shared) return { project: shared, pauseAt, notice: null, replacesSaved: savedProject() };
-    return {
-      project: savedProject() ?? globeHubPreset(),
-      pauseAt,
-      notice: 'That share link is damaged or incomplete, so it could not be opened.',
-      replacesSaved: null,
-    };
+    if (shared) return { project: shared, pauseAt, notice: null };
+    return { project: savedProject() ?? globeHubPreset(), pauseAt, notice: 'That share link is damaged or incomplete, so it could not be opened.' };
   }
 
-  return { project: savedProject() ?? globeHubPreset(), pauseAt, notice: null, replacesSaved: null };
+  return { project: savedProject() ?? globeHubPreset(), pauseAt, notice: null };
 }
 
 function savedProject(): Project | null {

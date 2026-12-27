@@ -61,8 +61,7 @@ export async function startExport(fps: ExportFps, quality: ExportQuality): Promi
 
 export function ExportPanel() {
   const project = useStore((s) => s.project);
-  const earlier = useStore((s) => s.earlier);
-  const { loadProject, openEarlier, removeEarlier, addTrips, showToast, renameProject } = useStore.getState();
+  const { loadProject, addTrips, showToast, renameProject } = useStore.getState();
   const [fps, setFps] = useState<ExportFps>(30);
   const [quality, setQuality] = useState<ExportQuality>('high');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -224,40 +223,6 @@ export function ExportPanel() {
           <Download size={12} className="mr-1 inline" />
           GPX tracks are simplified on import and play back along the recorded line. JSON keeps every setting.
         </p>
-        {earlier.length > 0 && (
-          <div className="mt-3" data-earlier-maps>
-            <span className="mb-1 block text-xs text-zinc-400">Earlier maps</span>
-            <ul className="space-y-1.5">
-              {earlier.map((entry) => (
-                <li key={entry.savedAt} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-2.5 py-1.5">
-                  <span className="min-w-0 truncate text-xs text-zinc-300">
-                    {entry.project.name} · {entry.project.trips.length} trip{entry.project.trips.length === 1 ? '' : 's'} ·{' '}
-                    {new Date(entry.savedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-                  </span>
-                  <span className="flex shrink-0 gap-1.5">
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        const kept = openEarlier(entry.savedAt);
-                        player.restart();
-                        if (kept) showToast(`Opened ${entry.project.name}.`, 'success');
-                        else showToast(`Opened ${entry.project.name}. This device is out of storage, so the map you had open could not be kept. Undo brings it back for now.`, 'error');
-                      }}
-                    >
-                      Open
-                    </Button>
-                    <Button size="sm" variant="ghost" aria-label={`Delete ${entry.project.name} for good`} onClick={() => removeEarlier(entry.savedAt)}>
-                      Delete
-                    </Button>
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-1.5 text-xs text-zinc-500">
-              Kept on this device when a link, a preset, an import or Clear all replaced the map you had open. Delete removes one for good.
-            </p>
-          </div>
-        )}
       </Section>
     </div>
   );

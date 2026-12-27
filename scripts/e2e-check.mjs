@@ -180,36 +180,6 @@ await page.reload({ waitUntil: 'load' });
 await ready();
 check('work is restored from local storage after a reload', (await project()).trips.length === 5);
 
-// A share link opened over saved work must not cost the user that work once an edit autosaves.
-const other = 'Other: Paris -> Rome (train)';
-const visitor = await context.newPage();
-await visitor.goto(base, { waitUntil: 'load' });
-await ready(visitor);
-await visitor.fill('textarea[aria-label="Paste an itinerary"]', other);
-await visitor.getByRole('button', { name: 'Build map' }).click();
-await visitor.waitForFunction(() => window.everykm.store.getState().project.trips.length === 1, null, { timeout: 15000 });
-const otherLink = await visitor.evaluate(() => window.everykm.store.getState().project).then(() => visitor.getByRole('button', { name: 'Copy share link' }).first().click()).then(() => visitor.evaluate(() => navigator.clipboard.readText()));
-check('pasting over a five-trip map keeps that map as an earlier map', (await visitor.evaluate(() => window.everykm.store.getState().earlier.map((e) => e.project.trips.length))).includes(5));
-await visitor.evaluate(() => window.everykm.store.getState().openEarlier(window.everykm.store.getState().earlier[0].savedAt));
-await visitor.waitForTimeout(600);
-await visitor.goto('about:blank');
-await visitor.goto(otherLink, { waitUntil: 'load' });
-await ready(visitor);
-await visitor.evaluate(() => window.everykm.store.getState().renameProject('Edited shared copy'));
-await visitor.waitForTimeout(700);
-await visitor.goto('about:blank');
-await visitor.goto(base, { waitUntil: 'load' });
-await ready(visitor);
-const afterLink = await visitor.evaluate(() => ({ open: window.everykm.store.getState().project.name, earlier: window.everykm.store.getState().earlier.map((e) => e.project.trips.length) }));
-check('a share link opened over saved work keeps that work as an earlier map', afterLink.open === 'Edited shared copy' && afterLink.earlier.includes(5), JSON.stringify(afterLink));
-await visitor.click('[data-tab="export"]');
-await visitor.locator('[data-earlier-maps] button').first().click();
-const restored = await visitor.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, earlier: window.everykm.store.getState().earlier.map((e) => e.project.name) }));
-check('opening an earlier map brings it back and keeps the one it replaced', restored.trips === 5 && restored.earlier.includes('Edited shared copy'), JSON.stringify(restored));
-await visitor.close();
-await page.reload({ waitUntil: 'load' });
-await ready();
-
 await page.click('[data-tab="export"]');
 await page.setInputFiles('input[data-action="import-file"]', jsonPath);
 await page.waitForTimeout(400);

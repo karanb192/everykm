@@ -288,7 +288,7 @@ export function TripsPanel() {
   const trips = useStore((s) => s.project.trips);
   const palette = useStore((s) => s.project.settings.palette);
   const unit = useStore((s) => s.project.settings.unit);
-  const { addTrip, addTrips, loadProject, showToast } = useStore.getState();
+  const { addTrip, loadProject, commit, showToast } = useStore.getState();
   const total = useMemo(() => trips.reduce((sum, t) => sum + tripKm(t), 0), [trips]);
   let drawable = 0;
 
@@ -351,12 +351,9 @@ export function TripsPanel() {
             <Button
               variant="ghost"
               onClick={() => {
-                const kept = addTrips([], true);
-                showToast(
-                  kept
-                    ? 'All trips removed. Undo brings them back. A copy stays under Earlier maps on the Export tab until you delete it there.'
-                    : 'All trips removed. Undo brings them back.',
-                );
+                const { project } = useStore.getState();
+                commit({ ...project, trips: [] });
+                showToast('All trips removed. Undo brings them back.');
               }}
             >
               Clear all

@@ -194,6 +194,7 @@ The only network requests are map tiles, fonts for map labels, and the place sea
 
 ## Limits worth knowing
 
+- The app keeps one map per browser. Opening a share link or a preset replaces the map you had open, and your next edit saves over it. Use Save JSON on the Export tab to keep a copy first.
 - Export speed depends on your GPU and connection, because each frame waits for its tiles.
 - The public OSRM and Nominatim servers are shared and rate limited. For heavy use, point `src/lib/geocode.ts` at your own.
 - `mp4-muxer` is maintained but its author now recommends Mediabunny as the successor. Swapping it is a change to one file, `src/render/export.ts`.
