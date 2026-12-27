@@ -240,6 +240,9 @@ export class Stage {
         // The outgoing style never finished loading, so it never installed terrain of its own.
       }
     }
+    // The new style has its own sources: a tile the old one failed to load is no longer needed.
+    this.failedTiles = new Map();
+    this.unrecoverableTiles = 0;
     this.map.setStyle(buildMapStyle(this.project.settings, true), { diff: false });
   }
 
@@ -402,6 +405,8 @@ export class Stage {
     const managers = (this.map.style as unknown as { tileManagers?: Record<string, { _removeTile?: (key: string) => void } | undefined> })
       .tileManagers;
     for (const [sourceId, keys] of pending) {
+      // A source the style no longer has cannot leave a hole in the frame.
+      if (managers && !(sourceId in managers)) continue;
       const manager = managers?.[sourceId];
       if (typeof manager?._removeTile !== 'function') {
         this.unrecoverableTiles += keys.size;
@@ -416,7 +421,7 @@ export class Stage {
   beginExport(): void {
     this.exporting = true;
     this.timeBeforeExport = this.time;
-    this.failedTiles = new Map();
+    // Tiles that failed while previewing stay on the list, so the first frame downloads them again.
     this.unrecoverableTiles = 0;
     this.setRasterFade(0);
     this.map.setPixelRatio(MAP_SCALE);

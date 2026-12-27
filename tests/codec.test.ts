@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_SETTINGS,
   LIMITS,
+  LINK_DEFAULTS,
   createProject,
   decodePolyline,
   decodeProject,
@@ -162,5 +163,62 @@ describe('normalizeProject', () => {
   it('round-trips its own JSON export', () => {
     const original = createProject([trip([P.delhi, P.agra, P.jaipur], 'bus', 'Triangle')], { palette: 'ocean-cyan' });
     expect(normalizeProject(JSON.parse(serializeProject(original)))).toEqual(original);
+  });
+});
+
+describe('share links and app defaults', () => {
+  it('a link made before the map credit was on by default still opens with it off', () => {
+    const before = createProject([], { showCredit: false });
+    const link = encodeProject(before);
+    expect(link).not.toContain('showCredit');
+    expect(decodeProject(link)?.settings.showCredit).toBe(false);
+  });
+
+  it('a new link carries the credit setting it was made with', () => {
+    expect(DEFAULT_SETTINGS.showCredit).toBe(true);
+    expect(decodeProject(encodeProject(createProject([])))?.settings.showCredit).toBe(true);
+  });
+
+  // Changing a value here changes what every link already shared shows. Pin the old value in
+  // LINK_DEFAULTS instead, then update this snapshot only for a setting that is new.
+  it('the values a link leaves out are frozen', () => {
+    expect(LINK_DEFAULTS).toMatchInlineSnapshot(`
+      {
+        "arc": 0.5,
+        "aspect": "9:16",
+        "avatar": undefined,
+        "cameraMode": "follow",
+        "duration": 24,
+        "endCardStyle": "dark",
+        "endStats": [
+          "trips",
+          "places",
+          "countries",
+        ],
+        "globe": true,
+        "glow": 0.7,
+        "lineWidth": 5,
+        "mapStyle": "satellite-globe",
+        "marker": "vehicle",
+        "orbit": 16,
+        "palette": "neon-prism",
+        "pitch": 35,
+        "showCounter": true,
+        "showCountryReveal": false,
+        "showCredit": false,
+        "showEndCard": true,
+        "showFlags": true,
+        "showLabels": true,
+        "showMapLabels": false,
+        "showTripCard": true,
+        "subtitle": "",
+        "terrain3d": false,
+        "terrainExaggeration": 1.5,
+        "title": "MY 2026, MAPPED",
+        "unit": "km",
+        "year": "2026",
+        "zoomOffset": 0,
+      }
+    `);
   });
 });

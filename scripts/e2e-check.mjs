@@ -3,14 +3,11 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium } from 'playwright-core';
+import { gl, launchChrome, rendererMatches, webglRenderer } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173/';
 const dir = mkdtempSync(join(tmpdir(), 'ek-e2e-'));
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--no-sandbox'],
-});
+const browser = await launchChrome();
 const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, acceptDownloads: true });
 await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(base).origin });
 const page = await context.newPage();
@@ -32,6 +29,8 @@ const ready = async (p = page) => {
 
 await page.goto(base, { waitUntil: 'load' });
 await ready();
+const renderer = await webglRenderer(page);
+check(`the map renders with ${gl} WebGL, as asked`, rendererMatches(renderer), renderer);
 let p = await project();
 check('first load opens Preset 1 on the satellite globe', p.settings.mapStyle === 'satellite-globe' && p.trips.length === 10);
 await page.waitForTimeout(1500);

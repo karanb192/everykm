@@ -4,7 +4,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright-core';
+import { launchChrome } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173/';
 const outDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'screenshots');
@@ -16,10 +16,7 @@ const SHOTS = [
   { file: 'end-card.png', query: '?preset=terrain&t=1', viewport: { width: 1440, height: 900 }, scale: 2, stageOnly: true, expect: 'end' },
 ];
 
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--no-sandbox'],
-});
+const browser = await launchChrome();
 
 let failed = false;
 for (const shot of SHOTS) {

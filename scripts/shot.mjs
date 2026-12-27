@@ -1,12 +1,9 @@
 // Development helper: load the app at a URL, wait for the map to settle, save a screenshot.
 // Usage: node scripts/shot.mjs "<url>" <out.png> [width] [height] [deviceScaleFactor] [clip=stage]
-import { chromium } from 'playwright-core';
+import { launchChrome } from './browser.mjs';
 
 const [url, out, width = '1440', height = '900', dpr = '1', clip = ''] = process.argv.slice(2);
-const browser = await chromium.launch({
-  executablePath: process.env.CHROME_PATH ?? '/usr/bin/google-chrome',
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-webgl', '--no-sandbox'],
-});
+const browser = await launchChrome();
 const page = await browser.newPage({ viewport: { width: +width, height: +height }, deviceScaleFactor: +dpr });
 const logs = [];
 page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') logs.push(`[${m.type()}] ${m.text()}`); });
