@@ -1,6 +1,5 @@
 import { decodeProject, encodeProject, normalizeProject, type Project } from '../engine';
 import { PRESETS, globeHubPreset } from '../presets';
-import { keepEarlier } from './previous';
 
 const STORAGE_KEY = 'everykm.project.v1';
 
@@ -10,16 +9,11 @@ export interface BootOptions {
   pauseAt: number | null;
   /** Something the user should be told once the app is up. */
   notice: string | null;
-  noticeTone: 'info' | 'error';
-}
-
-const KEPT = 'Your own map is kept. Find it on the Export tab under Earlier maps.';
-
-/** A link replaces the saved map as soon as the first edit autosaves, so the saved one is kept first. */
-function keepSavedMap(): string | null {
-  const saved = savedProject();
-  if (!saved) return null;
-  return keepEarlier(saved).kept ? KEPT : null;
+  /**
+   * The saved map, when a link or a preset opened something else over it. The first autosave
+   * would overwrite it, so that save keeps it as an earlier map first.
+   */
+  replacesSaved: Project | null;
 }
 
 /** Share links longer than this are not decoded. A full year of road tracks is a few thousand characters. */
@@ -48,22 +42,22 @@ export function boot(): BootOptions {
     params.delete('preset');
     const query = params.toString();
     window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
-    return { project: preset.build(), pauseAt, notice: keepSavedMap(), noticeTone: 'info' };
+    return { project: preset.build(), pauseAt, notice: null, replacesSaved: savedProject() };
   }
 
   if (/[#&]p=/.test(window.location.hash)) {
     const shared = projectFromHash();
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    if (shared) return { project: shared, pauseAt, notice: keepSavedMap(), noticeTone: 'info' };
+    if (shared) return { project: shared, pauseAt, notice: null, replacesSaved: savedProject() };
     return {
       project: savedProject() ?? globeHubPreset(),
       pauseAt,
       notice: 'That share link is damaged or incomplete, so it could not be opened.',
-      noticeTone: 'error',
+      replacesSaved: null,
     };
   }
 
-  return { project: savedProject() ?? globeHubPreset(), pauseAt, notice: null, noticeTone: 'info' };
+  return { project: savedProject() ?? globeHubPreset(), pauseAt, notice: null, replacesSaved: null };
 }
 
 function savedProject(): Project | null {

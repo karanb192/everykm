@@ -12,7 +12,7 @@ import {
 } from '../engine';
 import type { ExportProgress } from '../render/export';
 import { boot, saveProject } from './boot';
-import { dropEarlier, earlierProjects, keepEarlier, type EarlierProject } from './previous';
+import { dropEarlier, earlierProjects, keepEarlier, saveMakingRoom, swapEarlier, type EarlierProject, type Kept } from './previous';
 
 export type Tab = 'trips' | 'style' | 'export';
 
@@ -55,7 +55,10 @@ interface State {
   earlier: EarlierProject[];
 
   loadProject: (project: Project) => void;
-  openEarlier: (savedAt: number) => void;
+  /** Opens an earlier map. False when the map it replaced could not be kept in its place. */
+  openEarlier: (savedAt: number) => boolean;
+  /** Deletes an earlier map for good. */
+  removeEarlier: (savedAt: number) => void;
   commit: (project: Project, coalesce?: string) => void;
   undo: () => void;
   redo: () => void;
@@ -63,7 +66,8 @@ interface State {
   renameProject: (name: string) => void;
 
   addTrip: (trip?: Trip) => string;
-  addTrips: (trips: Trip[], replace: boolean) => void;
+  /** Returns true when replacing the trips kept the old map as an earlier map. */
+  addTrips: (trips: Trip[], replace: boolean) => boolean;
   updateTrip: (id: string, patch: Partial<Trip>, coalesce?: string) => void;
   removeTrip: (id: string) => void;
   moveTrip: (id: string, direction: -1 | 1) => void;
@@ -105,7 +109,15 @@ function move<T>(list: T[], index: number, direction: -1 | 1): T[] {
   return copy;
 }
 
+const NOT_KEPT = 'This device is out of storage, so the map you had open could not be kept as an earlier map. Undo still brings it back for now.';
+
 export const useStore = create<State>((set, get) => {
+  /** Records the outcome of keeping a replaced map and says so when it could not be kept. */
+  const noteKept = (result: Kept): Kept => {
+    set({ earlier: result.list });
+    if (result.needed && !result.kept) get().showToast(NOT_KEPT, 'error');
+    return result;
+  };
   const mapTrip = (id: string, fn: (trip: Trip) => Trip, coalesce?: string) => {
     const { project, commit } = get();
     commit({ ...project, trips: project.trips.map((t) => (t.id === id ? fn(t) : t)) }, coalesce);
@@ -125,15 +137,20 @@ export const useStore = create<State>((set, get) => {
 
     loadProject: (project) => {
       lastCoalesce = { key: '', at: 0 };
-      set((s) => ({ project, past: [...s.past, s.project].slice(-HISTORY_LIMIT), future: [], expanded: {}, earlier: keepEarlier(s.project).list }));
+      noteKept(keepEarlier(get().project));
+      set((s) => ({ project, past: [...s.past, s.project].slice(-HISTORY_LIMIT), future: [], expanded: {} }));
     },
 
     openEarlier: (savedAt) => {
       const entry = get().earlier.find((e) => e.savedAt === savedAt);
-      if (!entry) return;
-      get().loadProject(entry.project);
-      set({ earlier: dropEarlier(savedAt) });
+      if (!entry) return true;
+      lastCoalesce = { key: '', at: 0 };
+      const result = swapEarlier(savedAt, get().project);
+      set((s) => ({ project: entry.project, past: [...s.past, s.project].slice(-HISTORY_LIMIT), future: [], expanded: {}, earlier: result.list }));
+      return result.kept || !result.needed;
     },
+
+    removeEarlier: (savedAt) => set({ earlier: dropEarlier(savedAt) }),
 
     commit: (project, coalesce) => {
       const now = Date.now();
@@ -198,8 +215,9 @@ export const useStore = create<State>((set, get) => {
 
     addTrips: (trips, replace) => {
       const { project, commit } = get();
-      if (replace) set({ earlier: keepEarlier(project).list });
+      const kept = replace && noteKept(keepEarlier(project)).kept;
       commit({ ...project, trips: replace ? trips : [...project.trips, ...trips] });
+      return kept;
     },
 
     updateTrip: (id, patch, coalesce) => mapTrip(id, (t) => ({ ...t, ...patch }), coalesce),
@@ -291,15 +309,27 @@ export const useStore = create<State>((set, get) => {
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let unsaved = false;
 let warnedAboutStorage = false;
+let replacesSaved = initial.replacesSaved;
 
 /** Writes the project to local storage now. Called on a short delay and whenever the page is hidden. */
 export function flushSave(): void {
   clearTimeout(saveTimer);
   if (!unsaved) return;
   unsaved = false;
-  if (!saveProject(useStore.getState().project) && !warnedAboutStorage) {
+  const { project, showToast } = useStore.getState();
+  if (replacesSaved) {
+    // A link or a preset was opened over saved work, and this write is the one that overwrites it.
+    const result = keepEarlier(replacesSaved);
+    replacesSaved = null;
+    useStore.setState({ earlier: result.list });
+    if (result.kept) showToast('The map you had saved is kept. Find it on the Export tab under Earlier maps.');
+    else if (result.needed) showToast(NOT_KEPT, 'error');
+  }
+  const { saved, list } = saveMakingRoom(() => saveProject(project));
+  if (list.length !== useStore.getState().earlier.length) useStore.setState({ earlier: list });
+  if (!saved && !warnedAboutStorage) {
     warnedAboutStorage = true;
-    useStore.getState().showToast('Your browser would not save this project. Use Save JSON on the Export tab to keep a copy.', 'error');
+    showToast('Your browser would not save this project. Use Save JSON on the Export tab to keep a copy.', 'error');
   }
 }
 
@@ -316,5 +346,5 @@ if (typeof window !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') flushSave();
   });
-  if (initial.notice) setTimeout(() => useStore.getState().showToast(initial.notice!, initial.noticeTone), 600);
+  if (initial.notice) setTimeout(() => useStore.getState().showToast(initial.notice!, 'error'), 600);
 }

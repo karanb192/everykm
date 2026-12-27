@@ -20,6 +20,11 @@ export function launchChrome() {
   return chromium.launch({ executablePath, args: gl === 'software' ? SOFTWARE : HARDWARE });
 }
 
+/** False when a run that asked for the GPU was given a software renderer, so its result says nothing about hardware. */
+export function rendererMatches(renderer) {
+  return gl !== 'hardware' || !/swiftshader|llvmpipe|software|unknown/i.test(renderer);
+}
+
 // The WebGL renderer string says whether a run really used the GPU.
 export function webglRenderer(page) {
   return page.evaluate(() => {

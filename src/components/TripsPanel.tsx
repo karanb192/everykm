@@ -351,8 +351,12 @@ export function TripsPanel() {
             <Button
               variant="ghost"
               onClick={() => {
-                addTrips([], true);
-                showToast('All trips removed. Undo brings them back.');
+                const kept = addTrips([], true);
+                showToast(
+                  kept
+                    ? 'All trips removed. Undo brings them back. A copy stays under Earlier maps on the Export tab until you delete it there.'
+                    : 'All trips removed. Undo brings them back.',
+                );
               }}
             >
               Clear all

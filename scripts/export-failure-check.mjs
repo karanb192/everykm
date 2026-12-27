@@ -3,37 +3,55 @@
 import { launchChrome } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173/';
-const TILES = /elevation-tiles-prod|tiles\.openfreemap\.org\/planet/;
+// Tile files only: the vector source's metadata lives at /planet and must stay reachable.
+const SOURCES = {
+  elevation: /elevation-tiles-prod\/.*\.png/,
+  vector: /tiles\.openfreemap\.org\/planet\/.*\.pbf/,
+  imagery: /server\.arcgisonline\.com\/.*\/tile\//,
+};
+const sourceOf = (url) => Object.keys(SOURCES).find((name) => SOURCES[name].test(url));
 const browser = await launchChrome();
 
 /**
  * `failing(n, phase)` decides whether the nth tile request fails; phase is 'preview' until the
  * export starts. `noWebCodecs` hides the encoder so the real-time recording fallback runs.
+ * `beforeExport` can change the project once the preview has settled.
  */
-async function run(name, failing, { noWebCodecs = false } = {}) {
+async function run(name, failing, { noWebCodecs = false, preset = 'terrain', beforeExport } = {}) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 860 } });
   if (noWebCodecs) await page.addInitScript(() => { delete window.VideoEncoder; });
   let phase = 'preview';
   let seen = 0;
   let failed = 0;
-  const failedInPreview = new Set();
-  let refetched = 0;
-  await page.route(TILES, (route) => {
+  const failedInPreview = new Map();
+  const lost = {};
+  const refetched = {};
+  await page.route((url) => !!sourceOf(url.href), (route) => {
     seen += 1;
     const url = route.request().url();
+    const source = sourceOf(url);
     if (failing(seen, phase)) {
       failed += 1;
-      if (phase === 'preview') failedInPreview.add(url);
+      if (phase === 'preview') {
+        failedInPreview.set(url, source);
+        lost[source] = (lost[source] ?? 0) + 1;
+      }
       return route.abort('failed');
     }
-    if (phase === 'export' && failedInPreview.has(url)) refetched += 1;
+    if (phase === 'export' && failedInPreview.has(url)) refetched[source] = (refetched[source] ?? 0) + 1;
     return route.continue();
   });
-  await page.goto(`${base}?preset=terrain&t=0`, { waitUntil: 'load' });
+  await page.goto(`${base}?preset=${preset}&t=0`, { waitUntil: 'load' });
   await page.waitForFunction(() => !!window.everykm?.runtime.stage, null, { timeout: 30000 });
   await page.evaluate(() => window.everykm.store.getState().updateSettings({ duration: 4, aspect: '1:1' }));
   await page.evaluate(() => window.everykm.runtime.stage.whenSettled(30000));
   const failedBeforeExport = await page.evaluate(() => window.everykm.runtime.stage.failedTileCount());
+  if (beforeExport) {
+    phase = 'changed';
+    await beforeExport(page);
+    await page.waitForFunction(() => !!window.everykm?.runtime.stage, null, { timeout: 30000 });
+    await page.evaluate(() => window.everykm.runtime.stage.whenSettled(30000));
+  }
   await page.click('[data-tab="export"]');
   const started = Date.now();
   phase = 'export';
@@ -53,7 +71,7 @@ async function run(name, failing, { noWebCodecs = false } = {}) {
   });
   console.log(`${name}: ${JSON.stringify(state)} after ${((Date.now() - started) / 1000).toFixed(0)}s, ${failed}/${seen} tile requests failed`);
   await page.close();
-  return { ...state, failedBeforeExport, refetched };
+  return { ...state, failedBeforeExport, lost, refetched };
 }
 
 const results = [];
@@ -73,9 +91,19 @@ check(
 );
 
 const recovered = await run('tiles fail while previewing, then the connection comes back', (_n, phase) => phase === 'preview');
+const everySourceRecovered = Object.keys(recovered.lost).length > 0 && Object.keys(recovered.lost).every((source) => (recovered.refetched[source] ?? 0) > 0);
 check(
-  recovered.failedBeforeExport > 0 && recovered.status === 'done' && recovered.incompleteFrames === 0 && recovered.refetched > 0,
-  `tiles that failed before the export are downloaded again (${recovered.failedBeforeExport} had failed, ${recovered.refetched} fetched again)`,
+  recovered.failedBeforeExport > 0 && recovered.status === 'done' && recovered.incompleteFrames === 0 && everySourceRecovered,
+  `tiles that failed before the export are downloaded again, for every source (failed ${JSON.stringify(recovered.lost)}, fetched again ${JSON.stringify(recovered.refetched)})`,
+);
+
+const switched = await run('satellite tiles fail, then the map style changes', (_n, phase) => phase === 'preview', {
+  preset: 'globe',
+  beforeExport: (page) => page.evaluate(() => window.everykm.store.getState().updateSettings({ mapStyle: 'dark-terrain', globe: false })),
+});
+check(
+  switched.failedBeforeExport > 0 && switched.status === 'done' && switched.incompleteFrames === 0,
+  `failures of a map style that is no longer shown do not count against the export (${switched.failedBeforeExport} had failed, ${switched.incompleteFrames} of ${switched.frames} frames incomplete)`,
 );
 
 const deadFallback = await run('every tile request fails, recording fallback', () => true, { noWebCodecs: true });

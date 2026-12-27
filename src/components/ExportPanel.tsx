@@ -6,7 +6,7 @@ import { copyText, downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
 import { useStore } from '../lib/store';
-import { ExportCancelled, estimateExport, exportVideo, predictContainer, supportsWebCodecs, type ExportFps, type ExportQuality } from '../render/export';
+import { ExportCancelled, estimateExport, exportVideo, planExport, type ExportFps, type ExportPlan, type ExportQuality } from '../render/export';
 import { Button, Section, Segmented, TextInput } from './ui';
 
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'everykm';
@@ -62,26 +62,28 @@ export async function startExport(fps: ExportFps, quality: ExportQuality): Promi
 export function ExportPanel() {
   const project = useStore((s) => s.project);
   const earlier = useStore((s) => s.earlier);
-  const { loadProject, openEarlier, addTrips, showToast, renameProject } = useStore.getState();
+  const { loadProject, openEarlier, removeEarlier, addTrips, showToast, renameProject } = useStore.getState();
   const [fps, setFps] = useState<ExportFps>(30);
   const [quality, setQuality] = useState<ExportQuality>('high');
   const fileInput = useRef<HTMLInputElement>(null);
   const size = EXPORT_SIZES[project.settings.aspect];
   const frames = Math.round(project.settings.duration * fps);
-  const webCodecs = supportsWebCodecs();
   const estimate = estimateExport(project.settings.aspect, project.settings.duration, fps, quality);
-  const [container, setContainer] = useState<'mp4' | 'webm' | null>(null);
+  // Null until the device has answered what it can encode.
+  const [plan, setPlan] = useState<ExportPlan | null>(null);
   const aspect = project.settings.aspect;
   useEffect(() => {
     let current = true;
-    setContainer(null);
-    void predictContainer(aspect, fps, quality).then((found) => {
-      if (current) setContainer(found);
+    setPlan(null);
+    void planExport(aspect, fps, quality).then((found) => {
+      if (current) setPlan(found);
     });
     return () => {
       current = false;
     };
   }, [aspect, fps, quality]);
+  const format = plan?.container === 'mp4' ? 'MP4' : plan?.container === 'webm' ? 'WebM' : 'video';
+  const cannotExport = plan !== null && plan.container === null;
 
   const importFile = async (file: File) => {
     const text = await file.text();
@@ -152,9 +154,9 @@ export function ExportPanel() {
               />
             </div>
           </div>
-          <Button variant="primary" size="lg" className="mt-3 w-full" data-action="export-video" disabled={estimate.tooLarge} onClick={() => void startExport(fps, quality)}>
+          <Button variant="primary" size="lg" className="mt-3 w-full" data-action="export-video" disabled={estimate.tooLarge || cannotExport} onClick={() => void startExport(fps, quality)}>
             <Film size={17} />
-            Export {container === 'mp4' ? 'MP4' : container === 'webm' ? 'WebM' : 'video'}
+            Export {format}
           </Button>
           <p className={estimate.tooLarge ? 'mt-2 text-xs text-amber-300' : 'mt-2 text-xs text-zinc-400'} data-export-estimate>
             {estimate.tooLarge
@@ -162,9 +164,11 @@ export function ExportPanel() {
               : `File size: about ${formatBytes(estimate.bytes)}`}
           </p>
           <p className="mt-2 text-xs leading-relaxed text-zinc-500">
-            {webCodecs
-              ? 'Rendered frame by frame in your browser, so the result is smooth even on a slow device. No watermark, no upload.'
-              : 'This browser has no WebCodecs encoder, so EveryKM records the animation in real time as WebM instead. Keep this tab visible while it records.'}
+            {cannotExport
+              ? 'This browser cannot encode or record video. Try a current Chrome, Edge, Safari or Firefox.'
+              : plan && !plan.frameByFrame
+                ? `This browser has no usable video encoder, so EveryKM records the animation in real time as ${format} instead. Keep this tab visible while it records.`
+                : 'Rendered frame by frame in your browser, so the result is smooth even on a slow device. No watermark, no upload.'}
           </p>
         </div>
       </Section>
@@ -230,20 +234,28 @@ export function ExportPanel() {
                     {entry.project.name} · {entry.project.trips.length} trip{entry.project.trips.length === 1 ? '' : 's'} ·{' '}
                     {new Date(entry.savedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
                   </span>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      openEarlier(entry.savedAt);
-                      player.restart();
-                      showToast(`Opened ${entry.project.name}. The map you had open is kept here instead.`, 'success');
-                    }}
-                  >
-                    Open
-                  </Button>
+                  <span className="flex shrink-0 gap-1.5">
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const kept = openEarlier(entry.savedAt);
+                        player.restart();
+                        if (kept) showToast(`Opened ${entry.project.name}.`, 'success');
+                        else showToast(`Opened ${entry.project.name}. This device is out of storage, so the map you had open could not be kept. Undo brings it back for now.`, 'error');
+                      }}
+                    >
+                      Open
+                    </Button>
+                    <Button size="sm" variant="ghost" aria-label={`Delete ${entry.project.name} for good`} onClick={() => removeEarlier(entry.savedAt)}>
+                      Delete
+                    </Button>
+                  </span>
                 </li>
               ))}
             </ul>
-            <p className="mt-1.5 text-xs text-zinc-500">Kept on this device when a link, a preset or an import replaced the map you had open.</p>
+            <p className="mt-1.5 text-xs text-zinc-500">
+              Kept on this device when a link, a preset, an import or Clear all replaced the map you had open. Delete removes one for good.
+            </p>
           </div>
         )}
       </Section>

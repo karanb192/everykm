@@ -22,11 +22,14 @@ npm run build
 If you touched the editor, the map or the exporter, also run the browser checks against a served build. They need Chrome, and `ffprobe` if you want the export check to decode the saved video:
 
 ```bash
-npm run build && npm run preview &
+npm run build && npm run preview &     # wait for "Local: http://localhost:4173/" before going on
 node scripts/e2e-check.mjs
 node scripts/export-check.mjs "http://localhost:4173/?preset=terrain" /tmp/export-test
+NO_WEBCODECS=1 node scripts/export-check.mjs "http://localhost:4173/?preset=terrain" /tmp/export-fallback
 node scripts/export-failure-check.mjs
 ```
+
+The second export run hides the video encoder so the real-time recording fallback is exercised too.
 
 ## Ground rules
 

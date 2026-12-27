@@ -4,6 +4,13 @@ import { TRANSPORT_MODES, type LngLat, type Project, type Settings, type Stop } 
 
 const PREFIX = 'r1.';
 
+/**
+ * A link leaves out every setting that equals its value here, so these are frozen for the "r1."
+ * format. When an app default changes, pin the old value here, or every link already shared
+ * would quietly change with it.
+ */
+export const LINK_DEFAULTS: Settings = { ...DEFAULT_SETTINGS, showCredit: false };
+
 /** Google encoded-polyline format, [lng, lat] in and out. */
 export function encodePolyline(points: LngLat[], precision = 5): string {
   const factor = 10 ** precision;
@@ -88,10 +95,10 @@ function compactStop(stop: Stop): CompactStop {
 
 function compactProject(project: Project): CompactProject {
   const settings: Partial<Settings> = {};
-  for (const key of Object.keys(DEFAULT_SETTINGS) as Array<keyof Settings>) {
+  for (const key of Object.keys(LINK_DEFAULTS) as Array<keyof Settings>) {
     if (key === 'avatar') continue;
     const value = project.settings[key];
-    if (JSON.stringify(value) !== JSON.stringify(DEFAULT_SETTINGS[key])) (settings as Record<string, unknown>)[key] = value;
+    if (JSON.stringify(value) !== JSON.stringify(LINK_DEFAULTS[key])) (settings as Record<string, unknown>)[key] = value;
   }
   return {
     v: 1,
@@ -126,7 +133,7 @@ function expandProject(compact: CompactProject): unknown {
     track: typeof t.k === 'string' ? decodePolyline(t.k) : undefined,
     trackSource: t.r === 1 ? 'roads' : 'gpx',
   }));
-  return { name: compact.n, settings: { ...DEFAULT_SETTINGS, ...(compact.s ?? {}) }, trips };
+  return { name: compact.n, settings: { ...LINK_DEFAULTS, ...(compact.s ?? {}) }, trips };
 }
 
 /** Compact, URL-safe project string for share links. The custom avatar image is left out. */

@@ -107,7 +107,7 @@ A progress window shows the frame count and percentage, and has a cancel button.
 
 If a map tile fails to download, EveryKM retries it. Frames that still had tiles missing are counted and reported with the finished file, and an export stops with an error when tiles keep failing, so a broken connection cannot quietly produce a video with holes in it.
 
-The file is assembled in memory. The Export tab shows the expected size up front and refuses a size the device cannot hold safely (about 300 MB on phones, 700 MB elsewhere).
+The file is assembled in memory. The Export tab shows the expected size up front and refuses a size the device cannot hold safely: about 120 MB on a device that reports 4 GB of memory or less (or, where the browser does not say, on a touch device), and about 500 MB elsewhere. Building the file needs roughly three times its size in memory.
 
 ## Browser support
 

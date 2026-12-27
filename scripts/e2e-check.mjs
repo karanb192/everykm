@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { gl, launchChrome, webglRenderer } from './browser.mjs';
+import { gl, launchChrome, rendererMatches, webglRenderer } from './browser.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:4173/';
 const dir = mkdtempSync(join(tmpdir(), 'ek-e2e-'));
@@ -29,7 +29,8 @@ const ready = async (p = page) => {
 
 await page.goto(base, { waitUntil: 'load' });
 await ready();
-console.log(`WebGL (${gl}): ${await webglRenderer(page)}`);
+const renderer = await webglRenderer(page);
+check(`the map renders with ${gl} WebGL, as asked`, rendererMatches(renderer), renderer);
 let p = await project();
 check('first load opens Preset 1 on the satellite globe', p.settings.mapStyle === 'satellite-globe' && p.trips.length === 10);
 await page.waitForTimeout(1500);

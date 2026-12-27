@@ -131,12 +131,21 @@ async function pickCodec(width: number, height: number, fps: number, bitrate: nu
   return null;
 }
 
-/** The container Export will produce on this device, so the button can say so before it is pressed. */
-export async function predictContainer(aspect: AspectRatio, fps: ExportFps, quality: ExportQuality): Promise<'mp4' | 'webm'> {
+export interface ExportPlan {
+  /** The file Export will produce on this device, or null when it cannot export video at all. */
+  container: 'mp4' | 'webm' | null;
+  /** False when the export has to record the animation in real time. */
+  frameByFrame: boolean;
+}
+
+/** What Export will do on this device, so the panel can say so before the button is pressed. */
+export async function planExport(aspect: AspectRatio, fps: ExportFps, quality: ExportQuality): Promise<ExportPlan> {
   const { width, height } = EXPORT_SIZES[aspect];
-  if (await pickCodec(width, height, fps, targetBitrate(width, height, fps, quality))) return 'mp4';
-  const recorded = typeof MediaRecorder === 'function' ? RECORDER_TYPES.find((type) => MediaRecorder.isTypeSupported(type)) : undefined;
-  return recorded?.startsWith('video/mp4') ? 'mp4' : 'webm';
+  if (await pickCodec(width, height, fps, targetBitrate(width, height, fps, quality))) return { container: 'mp4', frameByFrame: true };
+  const canRecord = typeof MediaRecorder === 'function' && typeof HTMLCanvasElement.prototype.captureStream === 'function';
+  const recorded = canRecord ? RECORDER_TYPES.find((type) => MediaRecorder.isTypeSupported(type)) : undefined;
+  if (!recorded) return { container: null, frameByFrame: false };
+  return { container: recorded.startsWith('video/mp4') ? 'mp4' : 'webm', frameByFrame: false };
 }
 
 function throwIfAborted(signal: AbortSignal): void {
@@ -306,11 +315,19 @@ async function encodeWithWebCodecs(
         frame.close();
       }
       // Let the encoder catch up so frames do not pile up in memory.
-      const stalledAt = performance.now() + ENCODER_STALL_MS;
-      while (encoder.encodeQueueSize > 4) {
+      // A stall is a queue that has not shrunk for a while. A late timer alone is not one: a
+      // background tab can sleep far past the deadline while the encoder keeps working.
+      let progressAt = performance.now();
+      let queued = encoder.encodeQueueSize;
+      while (queued > 4) {
         await sleep(4);
         check();
-        if (performance.now() > stalledAt) throw new Error('The video encoder stopped responding. Try a lower quality or another browser.');
+        const now = encoder.encodeQueueSize;
+        if (now < queued) progressAt = performance.now();
+        else if (performance.now() - progressAt > ENCODER_STALL_MS) {
+          throw new Error('The video encoder stopped responding. Try a lower quality or another browser.');
+        }
+        queued = now;
       }
       onProgress({ phase: 'rendering', frame: i + 1, total });
       if (i % 3 === 0) await sleep(0);
