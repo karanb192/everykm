@@ -12,7 +12,7 @@ import {
   type StatKey,
 } from '../engine';
 import { avatarFromFile } from '../lib/files';
-import { useStore } from '../lib/store';
+import { OTHER_MAP_NOW, onThisMap, useStore } from '../lib/store';
 import { MAP_STYLE_INFO } from '../render/mapStyles';
 import { Button, Field, Section, Segmented, Slider, Switch, TextInput, cx } from './ui';
 
@@ -23,6 +23,7 @@ export function StylePanel() {
   const settings = useStore((s) => s.project.settings);
   const { updateSettings, showToast } = useStore.getState();
   const fileInput = useRef<HTMLInputElement>(null);
+  const uploads = useRef(0);
   const set = <K extends keyof Settings>(key: K, value: Settings[K], coalesce = true) => updateSettings({ [key]: value }, coalesce ? `setting-${key}` : undefined);
 
   const toggleStat = (key: StatKey) => {
@@ -182,8 +183,13 @@ export function StylePanel() {
               const file = e.target.files?.[0];
               e.target.value = '';
               if (!file) return;
+              const here = onThisMap();
+              const upload = ++uploads.current;
               try {
-                updateSettings({ avatar: await avatarFromFile(file), marker: 'avatar' });
+                const avatar = await avatarFromFile(file);
+                if (!here()) showToast(OTHER_MAP_NOW, 'info');
+                // A photo chosen after this one wins, whichever finishes reading first.
+                else if (upload === uploads.current) updateSettings({ avatar, marker: 'avatar' });
               } catch (error) {
                 showToast(error instanceof Error ? error.message : 'Could not read that image.', 'error');
               }

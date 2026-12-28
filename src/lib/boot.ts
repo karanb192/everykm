@@ -1,10 +1,11 @@
-import { LINK_LIMITS, decodeProject, encodeLink, normalizeProject, type Project } from '../engine';
+import { LINK_LIMITS, decodeProject, encodeLink, type Project } from '../engine';
 import { PRESETS, globeHubPreset } from '../presets';
-
-const STORAGE_KEY = 'everykm.project.v1';
+import { lastOpenId, listMaps, newMapId, readMap } from './maps';
 
 export interface BootOptions {
   project: Project;
+  /** The saved map this is, or a fresh id for a map that has not been saved yet. */
+  mapId: string;
   /** Progress (0..1) to pause at, from `?t=`. Used for screenshots and deep links to a moment. */
   pauseAt: number | null;
   /** Something the user should be told once the app is up. */
@@ -23,7 +24,10 @@ function projectFromHash(): Project | null {
   }
 }
 
-/** Picks the opening project: `?preset=`, then a share link, then saved work, then Preset 1. */
+/**
+ * Picks the opening project: `?preset=`, then a share link, then saved work, then Preset 1.
+ * A preset or a link opens as a new map of its own, so it never replaces a saved one.
+ */
 export function boot(): BootOptions {
   const params = new URLSearchParams(window.location.search);
   const t = params.get('t');
@@ -35,37 +39,29 @@ export function boot(): BootOptions {
     params.delete('preset');
     const query = params.toString();
     window.history.replaceState(null, '', window.location.pathname + (query ? `?${query}` : '') + window.location.hash);
-    return { project: preset.build(), pauseAt, notice: null };
+    return { project: preset.build(), mapId: newMapId(), pauseAt, notice: null };
   }
 
   if (/[#&]p=/.test(window.location.hash)) {
     const shared = projectFromHash();
     window.history.replaceState(null, '', window.location.pathname + window.location.search);
-    if (shared) return { project: shared, pauseAt, notice: null };
-    return { project: savedProject() ?? globeHubPreset(), pauseAt, notice: 'That share link is damaged or incomplete, so it could not be opened.' };
+    if (shared) return { project: shared, mapId: newMapId(), pauseAt, notice: null };
+    return { ...savedOrFirst(), pauseAt, notice: 'That share link is damaged or incomplete, so it could not be opened.' };
   }
 
-  return { project: savedProject() ?? globeHubPreset(), pauseAt, notice: null };
+  return { ...savedOrFirst(), pauseAt, notice: null };
 }
 
-function savedProject(): Project | null {
-  try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    // An emptied project is still the user's project: restore it instead of bringing the demo back.
-    return saved ? normalizeProject(JSON.parse(saved), { caps: false }) : null;
-  } catch {
-    return null;
+/** The map that was open last, or failing that the newest one that can still be read. */
+function savedOrFirst(): Pick<BootOptions, 'project' | 'mapId'> {
+  const remembered = lastOpenId();
+  for (const id of [remembered, ...listMaps().map((map) => map.id)]) {
+    if (id === null) continue;
+    // An emptied map is still the user's map: it is restored instead of bringing the demo back.
+    const project = readMap(id);
+    if (project) return { project, mapId: id };
   }
-}
-
-/** Returns false when the browser refused the write, for example because storage is full. */
-export function saveProject(project: Project): boolean {
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
-    return true;
-  } catch {
-    return false;
-  }
+  return { project: globeHubPreset(), mapId: newMapId() };
 }
 
 /** Null when the map is too big for a link this app would open again. */

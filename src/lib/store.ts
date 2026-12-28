@@ -13,7 +13,8 @@ import {
   type Trip,
 } from '../engine';
 import type { ExportProgress } from '../render/export';
-import { boot, saveProject } from './boot';
+import { boot } from './boot';
+import { listMaps, newMapId, readMap, rememberOpen, removeMap, writeMap, type MapSummary } from './maps';
 
 export type Tab = 'trips' | 'style' | 'export';
 
@@ -44,6 +45,12 @@ export interface Toast {
 
 interface State {
   project: Project;
+  /** Which saved map `project` is. A map that has never been edited is not in storage yet. */
+  mapId: string;
+  /** Every map saved in this browser, for the list on the Export tab. */
+  maps: MapSummary[];
+  /** True while the open map has changes the browser refused to save. */
+  saveFailed: boolean;
   pauseAt: number | null;
   past: Project[];
   future: Project[];
@@ -53,7 +60,16 @@ interface State {
   toast: Toast | null;
   exportState: ExportState;
 
-  loadProject: (project: Project) => void;
+  /**
+   * Opens a project as a new map, leaving the one that was open as it was last saved.
+   * `keep` saves the new map at once; otherwise it is saved at its first edit.
+   * False when the open map could not be saved, so leaving it would lose changes.
+   */
+  loadProject: (project: Project, options?: { keep?: boolean }) => boolean;
+  /** Opens a saved map. False when it could not be read, or the open map could not be saved first. */
+  openMap: (id: string) => boolean;
+  /** Deletes a saved map for good. The open map cannot be deleted. False when it could not be removed. */
+  deleteMap: (id: string) => boolean;
   /** Applies an edit. False when it was refused because it would grow the map past a limit. */
   commit: (project: Project, coalesce?: string) => boolean;
   undo: () => void;
@@ -105,7 +121,30 @@ function move<T>(list: T[], index: number, direction: -1 | 1): T[] {
   return copy;
 }
 
+/** Counts every change of the open map, so "the same map" can be told from "this map again". */
+let switches = 0;
+
+const CANNOT_LEAVE = 'This map could not be saved, so opening another one would lose your changes. Use Save JSON on the Export tab, or delete a map you no longer need, and try again.';
+
 export const useStore = create<State>((set, get) => {
+  /** Saves the open map before another takes its place. False when that failed. */
+  const canLeave = (): boolean => {
+    flushSave();
+    if (!unsaved) return true;
+    get().showToast(CANNOT_LEAVE, 'error');
+    return false;
+  };
+
+  /**
+   * Makes another map the open one. Undo does not reach across: the map left behind is saved
+   * under its own id, and going back means opening it again.
+   */
+  const switchTo = (project: Project, mapId: string) => {
+    switches += 1;
+    lastCoalesce = { key: '', at: 0 };
+    set({ project, mapId, past: [], future: [], expanded: {} });
+  };
+
   const mapTrip = (id: string, fn: (trip: Trip) => Trip, coalesce?: string) => {
     const { project, commit } = get();
     commit({ ...project, trips: project.trips.map((t) => (t.id === id ? fn(t) : t)) }, coalesce);
@@ -113,6 +152,9 @@ export const useStore = create<State>((set, get) => {
 
   return {
     project: initial.project,
+    mapId: initial.mapId,
+    maps: listMaps(),
+    saveFailed: false,
     pauseAt: initial.pauseAt,
     past: [],
     future: [],
@@ -122,9 +164,37 @@ export const useStore = create<State>((set, get) => {
     toast: null,
     exportState: { status: 'idle' },
 
-    loadProject: (project) => {
-      lastCoalesce = { key: '', at: 0 };
-      set((s) => ({ project, past: [...s.past, s.project].slice(-HISTORY_LIMIT), future: [], expanded: {} }));
+    loadProject: (project, { keep = false } = {}) => {
+      if (!canLeave()) return false;
+      switchTo(project, newMapId());
+      if (keep) {
+        unsaved = true;
+        flushSave();
+      }
+      return true;
+    },
+
+    openMap: (id) => {
+      if (id === get().mapId) return true;
+      if (!canLeave()) return false;
+      const project = readMap(id);
+      if (!project) {
+        set({ maps: listMaps() });
+        get().showToast('That map could not be read from this browser.', 'error');
+        return false;
+      }
+      switchTo(project, id);
+      rememberOpen(id);
+      return true;
+    },
+
+    deleteMap: (id) => {
+      if (id === get().mapId) return false;
+      const gone = removeMap(id);
+      set({ maps: listMaps() });
+      // The room this frees may be what the open map was waiting for.
+      if (gone && unsaved) flushSave();
+      return gone;
     },
 
     commit: (project, coalesce) => {
@@ -292,19 +362,51 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 let unsaved = false;
 let warnedAboutStorage = false;
 
-/** Writes the project to local storage now. Called on a short delay and whenever the page is hidden. */
+/**
+ * Writes the open map to local storage now. Called on a short delay and whenever the page is
+ * hidden. `unsaved` stays true after a refused write, so the next change tries again and the
+ * app knows not to leave this map.
+ */
 export function flushSave(): void {
   clearTimeout(saveTimer);
   if (!unsaved) return;
-  unsaved = false;
-  if (!saveProject(useStore.getState().project) && !warnedAboutStorage) {
+  const { project, mapId, maps, showToast } = useStore.getState();
+  const savedAt = Date.now();
+  if (writeMap(mapId, project, savedAt)) {
+    unsaved = false;
+    warnedAboutStorage = false;
+    rememberOpen(mapId);
+    if (useStore.getState().saveFailed) useStore.setState({ saveFailed: false });
+    const known = maps.find((map) => map.id === mapId);
+    const summary: MapSummary = { id: mapId, name: project.name.trim() || 'My travel recap', trips: project.trips.length, savedAt: known && known.savedAt === 0 ? 0 : savedAt };
+    useStore.setState({ maps: [summary, ...maps.filter((map) => map.id !== mapId)].sort((a, b) => b.savedAt - a.savedAt) });
+    return;
+  }
+  // The flag stays up until a save succeeds, so one passing message is not the only sign.
+  useStore.setState({ saveFailed: true });
+  if (!warnedAboutStorage) {
     warnedAboutStorage = true;
-    useStore.getState().showToast('Your browser would not save this project. Use Save JSON on the Export tab to keep a copy.', 'error');
+    showToast('Your browser would not save this map. Use Save JSON on the Export tab to keep a copy, or delete a map you no longer need.', 'error');
   }
 }
 
+/**
+ * Call before waiting on a lookup, a file or an upload. The check it returns is false once
+ * another map has been opened, so a result that arrives late is not applied to the wrong map.
+ * Coming back to the first map does not make it true again: whoever came back has moved on,
+ * and may already have asked for the same thing a second time.
+ */
+export function onThisMap(): () => boolean {
+  const started = switches;
+  return () => switches === started;
+}
+
+export const OTHER_MAP_NOW = 'You opened another map while this was loading, so nothing was changed.';
+
 useStore.subscribe((state, previous) => {
   if (state.project === previous.project) return;
+  // Opening another map is not an edit of it.
+  if (state.mapId !== previous.mapId) return;
   unsaved = true;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(flushSave, 400);

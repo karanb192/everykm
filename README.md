@@ -188,14 +188,14 @@ node scripts/build-preset-tracks.mjs # refetches road geometry for the terrain p
 
 ## Privacy
 
-There is no server and no analytics. Your project is saved in your browser's local storage. Share links contain the map itself, compressed into the URL. An uploaded avatar never leaves your device and is left out of share links. It is part of a project file you save with Save JSON, so it travels with that file if you send it to someone.
+There is no server and no analytics. Your maps are saved in your browser's local storage. Share links contain the map itself, compressed into the URL. An uploaded avatar never leaves your device and is left out of share links. It is part of a project file you save with Save JSON, so it travels with that file if you send it to someone.
 
 The only network requests are map tiles, fonts for map labels, and the place search and road routing you trigger yourself.
 
 ## Limits worth knowing
 
 - A map holds up to 300 trips of up to 200 stops each. The editor refuses to go past that. An imported project file that brings more is cut to the limit with a notice, and a GPX route that names more stops than a trip holds is left out with a notice. The app never makes a link past the limits; one made by hand is cut to them when opened. A map you already saved is never trimmed. A share link holds about seventy trips with full road tracks; a bigger map is shared as a JSON file. Imported files can be up to 25 MB and an avatar photo up to 30 MB.
-- The app keeps one map per browser. Opening a share link or a preset replaces the map you had open, and your next edit saves over it. Use Save JSON on the Export tab to keep a copy first.
+- Maps are saved in this browser only, each as its own entry under My maps on the Export tab. A share link, a preset or a JSON project file opens as a new map and never replaces a saved one. A GPX file adds its routes to the map that is open. Build map and Clear all also change the map that is open; Undo brings it back until you reload. Clearing the browser's site data removes every map, so use Save JSON for a copy you can keep.
 - Export speed depends on your GPU and connection, because each frame waits for its tiles.
 - The public OSRM and Nominatim servers are shared and rate limited. For heavy use, point `src/lib/geocode.ts` at your own.
 - `mp4-muxer` is maintained but its author now recommends Mediabunny as the successor. Swapping it is a change to one file, `src/render/export.ts`.
