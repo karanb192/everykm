@@ -243,6 +243,7 @@ await crowded.evaluate(() => {
   const trip = (i) => ({ id: `t${i}`, mode: 'car', stops: [{ id: `a${i}`, name: 'Delhi', lat: 28.61, lng: 77.21 }, { id: `b${i}`, name: `Town ${i}`, lat: 20 + (i % 10), lng: 75 + (i % 10) }] });
   const saved = { ...window.everykm.store.getState().project, name: 'Crowded', trips: Array.from({ length: 301 }, (_, i) => trip(i)) };
   window.localStorage.setItem('everykm.project.v1', JSON.stringify(saved));
+  window.localStorage.setItem('everykm.open.v1', 'first');
 });
 await crowded.goto('about:blank');
 await crowded.goto(base, { waitUntil: 'load' });
@@ -280,6 +281,76 @@ await full.waitForTimeout(600);
 const refused = await full.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '', text: document.querySelector('textarea[aria-label="Paste an itinerary"]').value }));
 check('a paste the map has no room for is refused, says why and keeps its text', refused.trips === 301 && /300 trips/.test(refused.toast) && refused.text === draft, JSON.stringify(refused));
 await full.close();
+
+// My maps: a link, a preset or an imported file opens as a map of its own and replaces nothing.
+const own = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+const mine = await own.newPage();
+mine.on('pageerror', (e) => errors.push(`uncaught (my maps page): ${e.message}`));
+const state = () => mine.evaluate(() => {
+  const s = window.everykm.store.getState();
+  return { id: s.mapId, name: s.project.name, trips: s.project.trips.length, others: s.maps.filter((m) => m.id !== s.mapId).map((m) => `${m.name}:${m.trips}`).sort() };
+});
+const reopen = async (url) => {
+  await mine.goto('about:blank');
+  await mine.goto(url, { waitUntil: 'load' });
+  await ready(mine);
+};
+const rename = async (name) => {
+  await mine.evaluate((n) => window.everykm.store.getState().renameProject(n), name);
+  await mine.waitForTimeout(700);
+};
+await reopen(base);
+await mine.fill('textarea[aria-label="Paste an itinerary"]', 'Delhi -> Agra (train)');
+await mine.getByRole('button', { name: 'Build map' }).click();
+await mine.waitForFunction(() => window.everykm.store.getState().project.trips.length === 1, null, { timeout: 15000 });
+await rename('Mine');
+const mineId = (await state()).id;
+
+await reopen(link);
+const opened = await state();
+check('a share link opens as a new map and leaves the saved one alone', opened.trips === 5 && opened.id !== mineId && opened.others.join() === 'Mine:1', JSON.stringify(opened));
+await rename('Shared, edited');
+const sharedId = (await state()).id;
+await reopen(base);
+const afterEdit = await state();
+check('editing the shared copy and reloading keeps both maps', afterEdit.id === sharedId && afterEdit.name === 'Shared, edited' && afterEdit.others.join() === 'Mine:1', JSON.stringify(afterEdit));
+
+await mine.click('[data-tab="export"]');
+await mine.click(`[data-open-map="${mineId}"]`);
+const back = await state();
+check('opening the saved map brings it back whole', back.id === mineId && back.name === 'Mine' && back.trips === 1 && back.others.join() === 'Shared, edited:5', JSON.stringify(back));
+await mine.evaluate(() => window.everykm.store.getState().undo());
+await rename('Mine, edited');
+await reopen(base);
+const identities = await state();
+const sharedStill = await mine.evaluate((id) => window.everykm.store.getState().openMap(id) && window.everykm.store.getState().project.trips.length, sharedId);
+check(
+  'open, undo, edit and reload leave each map with its own contents',
+  identities.id === mineId && identities.name === 'Mine, edited' && identities.trips === 1 && identities.others.join() === 'Shared, edited:5' && sharedStill === 5,
+  `${JSON.stringify(identities)}, shared copy has ${sharedStill} trips`,
+);
+
+await mine.click('[data-preset="terrain"]');
+const onPreset = await state();
+await reopen(base);
+const afterPreset = await state();
+check(
+  'a preset opens as a new map, and is not kept until it is edited',
+  onPreset.id !== sharedId && onPreset.others.join() === 'Mine, edited:1,Shared, edited:5' && afterPreset.id === sharedId && afterPreset.others.join() === 'Mine, edited:1',
+  `${JSON.stringify(onPreset)} then ${JSON.stringify(afterPreset)}`,
+);
+
+await mine.click('[data-tab="export"]');
+await mine.setInputFiles('input[data-action="import-file"]', jsonPath);
+await mine.waitForTimeout(500);
+const imported = await state();
+check('an imported file is saved as a third map', imported.id !== sharedId && imported.id !== mineId && imported.others.join() === 'Mine, edited:1,Shared, edited:5', JSON.stringify(imported));
+await mine.click(`[data-delete-map="${mineId}"]`);
+const asked = await state();
+await mine.click(`[data-delete-map="${mineId}"]`);
+const deleted = await state();
+check('deleting a map asks once more, then removes only that map', asked.others.length === 2 && deleted.others.join() === 'Shared, edited:5', `${JSON.stringify(asked.others)} then ${JSON.stringify(deleted.others)}`);
+await own.close();
 
 for (const hash of ['#p=%', '#p=%E0%A4%A', '#p=r1.not-a-real-link']) {
   const broken = await context.newPage();

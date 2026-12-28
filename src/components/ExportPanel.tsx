@@ -64,7 +64,12 @@ export async function startExport(fps: ExportFps, quality: ExportQuality): Promi
 
 export function ExportPanel() {
   const project = useStore((s) => s.project);
-  const { loadProject, addTrips, showToast, renameProject } = useStore.getState();
+  const mapId = useStore((s) => s.mapId);
+  const maps = useStore((s) => s.maps);
+  const others = maps.filter((map) => map.id !== mapId);
+  // Deleting a map cannot be undone, so the button asks once more before it does.
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const { loadProject, openMap, deleteMap, addTrips, showToast, renameProject } = useStore.getState();
   const [fps, setFps] = useState<ExportFps>(30);
   const [quality, setQuality] = useState<ExportQuality>('high');
   const fileInput = useRef<HTMLInputElement>(null);
@@ -131,7 +136,8 @@ export function ExportPanel() {
       showToast('That JSON file has no trips in it.', 'error');
       return;
     }
-    loadProject(imported);
+    // An imported file opens as a new map and is saved at once: it was brought in on purpose.
+    if (!loadProject(imported, { keep: true })) return;
     player.restart();
     const cut = cutByLimits(data);
     const notes = [
@@ -252,6 +258,60 @@ export function ExportPanel() {
           <Download size={12} className="mr-1 inline" />
           GPX tracks are simplified on import and play back along the recorded line. JSON keeps every setting.
         </p>
+      </Section>
+
+      <Section title="My maps">
+        {others.length === 0 ? (
+          <p className="text-xs leading-relaxed text-zinc-500">
+            Each map you edit is saved in this browser. A shared link, a preset or an imported file opens as a new map, so it never replaces this one.
+          </p>
+        ) : (
+          <>
+            <ul className="space-y-1.5" data-my-maps>
+              {others.map((map) => (
+                <li key={map.id} className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-2.5 py-1.5">
+                  <span className="min-w-0 truncate text-xs text-zinc-300">
+                    {map.name} · {map.trips} trip{map.trips === 1 ? '' : 's'}
+                    {map.savedAt > 0 && ` · ${new Date(map.savedAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}`}
+                  </span>
+                  <span className="flex shrink-0 gap-1.5">
+                    <Button
+                      size="sm"
+                      data-open-map={map.id}
+                      onClick={() => {
+                        setDeleting(null);
+                        if (!openMap(map.id)) return;
+                        player.restart();
+                        showToast(`Opened ${map.name}. The map you had open is still in My maps.`, 'success');
+                      }}
+                    >
+                      Open
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      data-delete-map={map.id}
+                      onClick={() => {
+                        if (deleting !== map.id) {
+                          setDeleting(map.id);
+                          return;
+                        }
+                        deleteMap(map.id);
+                        setDeleting(null);
+                        showToast(`Deleted ${map.name}.`);
+                      }}
+                    >
+                      {deleting === map.id ? 'Delete for good?' : 'Delete'}
+                    </Button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
+              Saved in this browser. A shared link, a preset or an imported file opens as a new map, so it never replaces one of these.
+            </p>
+          </>
+        )}
       </Section>
     </div>
   );
