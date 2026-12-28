@@ -1,10 +1,12 @@
-# EveryKM
+# Jetlagged Goose
 
 Turn your trips into an animated map video. Free, open source, no watermark, no account, no API key.
 
+Why a goose? Geese cross continents every year and never post about it. You went places too, so post about it.
+
 **Status: beta.** Tested in desktop Chrome. Phones, Safari and Firefox are not tested yet, so expect rough edges there and please open an issue.
 
-EveryKM runs entirely in your browser. You add trips, pick a look, press Export and get a 1080p MP4 ready for Reels, Shorts or YouTube. Nothing is uploaded.
+Jetlagged Goose runs entirely in your browser. You add trips, pick a look, press Export and get a 1080p MP4 ready for Reels, Shorts or YouTube. Nothing is uploaded.
 
 ![Globe Hub Recap preset on desktop](screenshots/desktop-preset1-globe.png)
 
@@ -60,7 +62,7 @@ Browser checks run against a served build with Chrome. They find Chrome on macOS
 npm run build && npm run preview &
 npm run screenshots                     # the three images in screenshots/, with page checks
 node scripts/e2e-check.mjs              # editor flows: presets, paste, search, import, share, undo
-node scripts/export-check.mjs "http://localhost:4173/?preset=terrain" /tmp/everykm-test
+node scripts/export-check.mjs "http://localhost:4173/?preset=terrain" /tmp/goose-test
 node scripts/export-failure-check.mjs   # exports against a dead and a flaky tile server
 ```
 
@@ -89,7 +91,7 @@ Varanasi (train)
 Goa (flight)
 ```
 
-Arrows can be `->`, `=>`, `→`, `>`, `to`, `then` or a dash with spaces. Transport words such as flight, train, car, bike, bus, ferry and trek are understood, and so are emoji. Places the bundled list does not know are looked up on OpenStreetMap. If you give no transport, EveryKM guesses from the distance.
+Arrows can be `->`, `=>`, `→`, `>`, `to`, `then` or a dash with spaces. Transport words such as flight, train, car, bike, bus, ferry and trek are understood, and so are emoji. Places the bundled list does not know are looked up on OpenStreetMap. If you give no transport, Jetlagged Goose guesses from the distance.
 
 ## How export works
 
@@ -106,7 +108,7 @@ Browsers without a usable `VideoEncoder` fall back to `MediaRecorder`. That path
 
 A progress window shows the frame count and percentage, and has a cancel button. The file downloads as soon as it is ready.
 
-If a map tile fails to download, EveryKM retries it. Frames that still had tiles missing are counted and reported with the finished file, and an export stops with an error when tiles keep failing, so a broken connection cannot quietly produce a video with holes in it.
+If a map tile fails to download, Jetlagged Goose retries it. Frames that still had tiles missing are counted and reported with the finished file, and an export stops with an error when tiles keep failing, so a broken connection cannot quietly produce a video with holes in it.
 
 The file is assembled in memory. The Export tab shows the expected size up front and refuses a size the device cannot hold safely: about 120 MB on a device that reports 4 GB of memory or less (or, where the browser does not say, on a touch device), and about 500 MB elsewhere. Building the file needs roughly three times its size in memory.
 
@@ -161,7 +163,7 @@ The map is laid out at half the export size and rendered at a pixel ratio of 2 f
 
 ## Map data and credits
 
-EveryKM uses only sources that work without an API key:
+Jetlagged Goose uses only sources that work without an API key:
 
 | Layer | Source | Terms |
 | --- | --- | --- |
@@ -174,7 +176,7 @@ EveryKM uses only sources that work without an API key:
 
 CARTO's raster basemaps (Dark Matter, Voyager, Positron) are not used. As of December 2026 they return an "API key required" watermark on every request without a key, which rules them out for a key-free tool. The Dark Terrain and Classic Atlas styles are built on OpenFreeMap and open elevation data instead.
 
-**Credit the map providers when you publish a video.** The video itself carries no EveryKM branding. Map data still has licences, so a small map credit line is printed in the video by default. If you switch it off under Style, add the credit in your caption.
+**Credit the map providers when you publish a video.** The video itself carries no Jetlagged Goose branding. Map data still has licences, so a small map credit line is printed in the video by default. If you switch it off under Style, add the credit in your caption.
 
 Country and state borders leave out disputed and maritime segments.
 
