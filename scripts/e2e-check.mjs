@@ -344,12 +344,71 @@ await mine.click('[data-tab="export"]');
 await mine.setInputFiles('input[data-action="import-file"]', jsonPath);
 await mine.waitForTimeout(500);
 const imported = await state();
-check('an imported file is saved as a third map', imported.id !== sharedId && imported.id !== mineId && imported.others.join() === 'Mine, edited:1,Shared, edited:5', JSON.stringify(imported));
+await reopen(base);
+const importedSaved = await state();
+check(
+  'a project file opens as a third map and is saved at once',
+  imported.id !== sharedId && imported.id !== mineId && importedSaved.id === imported.id && importedSaved.trips === 5 && importedSaved.others.join() === 'Mine, edited:1,Shared, edited:5',
+  `${JSON.stringify(imported)} then, reloaded, ${JSON.stringify(importedSaved)}`,
+);
+await mine.click('[data-tab="export"]');
 await mine.click(`[data-delete-map="${mineId}"]`);
 const asked = await state();
 await mine.click(`[data-delete-map="${mineId}"]`);
+await reopen(base);
 const deleted = await state();
-check('deleting a map asks once more, then removes only that map', asked.others.length === 2 && deleted.others.join() === 'Shared, edited:5', `${JSON.stringify(asked.others)} then ${JSON.stringify(deleted.others)}`);
+check('deleting a map asks once more, then removes only that map for good', asked.others.length === 2 && deleted.id === imported.id && deleted.others.join() === 'Shared, edited:5', `${JSON.stringify(asked.others)} then, reloaded, ${JSON.stringify(deleted)}`);
+
+// A lookup that answers after another map was opened must not add its trip to that map.
+let release;
+const held = new Promise((resolve) => { release = resolve; });
+await mine.route('**/nominatim.openstreetmap.org/**', async (route) => {
+  await held;
+  await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ lat: '31.1', lon: '77.17', name: 'Slowtown', display_name: 'Slowtown, India', address: { country_code: 'in' } }]) });
+});
+await mine.click('[data-tab="trips"]');
+await mine.fill('textarea[aria-label="Paste an itinerary"]', 'Late: Delhi -> Slowtown Zzyzx (car)');
+await mine.getByRole('button', { name: 'Add to trips' }).click();
+await mine.waitForFunction(() => /Looking up/.test(document.body.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+await mine.evaluate((id) => window.everykm.store.getState().openMap(id), sharedId);
+release();
+await mine.waitForFunction(() => /another map/.test(window.everykm.store.getState().toast?.message ?? ''), null, { timeout: 10000 }).catch(() => {});
+const late = await mine.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '' }));
+await reopen(base);
+const lateSaved = await state();
+check(
+  'a lookup that answers after another map was opened changes neither map',
+  late.trips === 5 && /another map/.test(late.toast) && lateSaved.id === sharedId && lateSaved.trips === 5 && lateSaved.others.join() === 'Trip-by-Trip Dark Terrain:5',
+  `${JSON.stringify(late)} then, reloaded, ${JSON.stringify(lateSaved)}`,
+);
+await mine.unroute('**/nominatim.openstreetmap.org/**');
+
+// A browser that is out of storage must keep saying the open map is not saved, not report success.
+await mine.evaluate(() => {
+  for (const [size, prefix] of [[1024 * 1024, 'fill-big-'], [16 * 1024, 'fill-mid-'], [256, 'fill-small-']]) {
+    try {
+      for (let i = 0; i < 100000; i++) window.localStorage.setItem(prefix + i, 'x'.repeat(size));
+    } catch {
+      // Full at this size; carry on with a smaller one.
+    }
+  }
+});
+await mine.click('[data-tab="export"]');
+await mine.setInputFiles('input[data-action="import-file"]', jsonPath);
+await mine.waitForTimeout(500);
+const outOfRoom = await mine.evaluate(() => ({ failed: window.everykm.store.getState().saveFailed, toast: window.everykm.store.getState().toast?.message ?? '', banner: !!document.querySelector('[data-unsaved]') }));
+check('a file opened with no storage left is reported as not saved, and stays flagged', outOfRoom.failed && outOfRoom.banner && /not saved here/.test(outOfRoom.toast), JSON.stringify(outOfRoom));
+await mine.evaluate(() => {
+  for (let i = window.localStorage.length - 1; i >= 0; i--) {
+    const key = window.localStorage.key(i);
+    if (key?.startsWith('fill-')) window.localStorage.removeItem(key);
+  }
+});
+await rename('Imported, saved at last');
+const freed = await mine.evaluate(() => ({ failed: window.everykm.store.getState().saveFailed, banner: !!document.querySelector('[data-unsaved]') }));
+await reopen(base);
+const freedSaved = await state();
+check('once there is room the map is saved and the flag goes', !freed.failed && !freed.banner && freedSaved.name === 'Imported, saved at last' && freedSaved.trips === 5, `${JSON.stringify(freed)} then, reloaded, ${JSON.stringify(freedSaved)}`);
 await own.close();
 
 for (const hash of ['#p=%', '#p=%E0%A4%A', '#p=r1.not-a-real-link']) {

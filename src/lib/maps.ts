@@ -37,6 +37,15 @@ function parse(id: string, raw: string | null): { savedAt: number; project: unkn
   }
 }
 
+/** One entry's text. A read the browser refuses counts as an entry that is not there. */
+function raw(id: string): string | null {
+  try {
+    return store().getItem(keyOf(id));
+  } catch {
+    return null;
+  }
+}
+
 function ids(): string[] {
   const found: string[] = [];
   try {
@@ -55,7 +64,7 @@ function ids(): string[] {
 export function listMaps(): MapSummary[] {
   const maps: MapSummary[] = [];
   for (const id of ids()) {
-    const entry = parse(id, store().getItem(keyOf(id)));
+    const entry = parse(id, raw(id));
     if (!entry) continue;
     const project = entry.project as { name?: unknown; trips?: unknown };
     maps.push({
@@ -71,7 +80,7 @@ export function listMaps(): MapSummary[] {
 /** A saved map, whole: the trip and stop limits never trim the user's own work. */
 export function readMap(id: string): Project | null {
   try {
-    const entry = parse(id, store().getItem(keyOf(id)));
+    const entry = parse(id, raw(id));
     return entry ? normalizeProject(entry.project, { caps: false }) : null;
   } catch {
     return null;
@@ -89,13 +98,15 @@ export function writeMap(id: string, project: Project, now: number = Date.now())
   }
 }
 
-export function removeMap(id: string): void {
+/** Deletes one map. False when it is still there afterwards. */
+export function removeMap(id: string): boolean {
   try {
     store().removeItem(keyOf(id));
     if (store().getItem(OPEN_KEY) === id) store().removeItem(OPEN_KEY);
   } catch {
-    // Nothing to remove from storage that is switched off.
+    // Checked below: what matters is whether the map is gone.
   }
+  return !ids().includes(id);
 }
 
 /** Records which map to reopen next time. Losing this costs nothing but a wrong first screen. */

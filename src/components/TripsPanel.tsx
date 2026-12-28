@@ -18,7 +18,7 @@ import {
 import { LookupError, geocodeOne, snapToRoads } from '../lib/geocode';
 import { countryName, resolvePlace } from '../lib/places';
 import { player } from '../lib/player';
-import { useStore } from '../lib/store';
+import { OTHER_MAP_NOW, onThisMap, useStore } from '../lib/store';
 import { PRESETS } from '../presets';
 import { CitySearch } from './CitySearch';
 import { Flag, ModeIcon } from './icons';
@@ -41,6 +41,7 @@ function QuickPaste() {
     // Lookups take a second per place. If the trips change meanwhile (a preset, an import, an
     // edit), replacing them with this older request would throw that newer work away.
     const tripsAtStart = useStore.getState().project.trips;
+    const here = onThisMap();
     const found: Record<string, Place | undefined> = {};
     try {
       for (const [i, query] of parsed.unresolved.entries()) {
@@ -56,6 +57,10 @@ function QuickPaste() {
       return;
     } finally {
       setBusy('');
+    }
+    if (!here()) {
+      showToast(`${OTHER_MAP_NOW} Your text is still here.`, 'info');
+      return;
     }
     const trips = tripsFromParsed(parsed, found);
     const missing = parsed.unresolved.filter((q) => !found[q]);
@@ -142,9 +147,15 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
   const snap = async () => {
     const fingerprint = (stops: Trip['stops']) => stops.map((s) => `${s.lat},${s.lng}`).join('|');
     const requested = fingerprint(trip.stops);
+    const here = onThisMap();
     setSnapping(true);
     try {
       const line = await snapToRoads(trip.stops.map((s): LngLat => [s.lng, s.lat]));
+      // Another map can hold a trip with this id and these stops: a copy of the same file does.
+      if (!here()) {
+        showToast(OTHER_MAP_NOW, 'info');
+        return;
+      }
       // The route belongs to the stops it was requested for. If they moved, were reordered or
       // the trip is gone, attaching it now would draw the wrong road.
       const current = useStore.getState().project.trips.find((t) => t.id === trip.id);

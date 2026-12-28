@@ -49,6 +49,8 @@ interface State {
   mapId: string;
   /** Every map saved in this browser, for the list on the Export tab. */
   maps: MapSummary[];
+  /** True while the open map has changes the browser refused to save. */
+  saveFailed: boolean;
   pauseAt: number | null;
   past: Project[];
   future: Project[];
@@ -66,8 +68,8 @@ interface State {
   loadProject: (project: Project, options?: { keep?: boolean }) => boolean;
   /** Opens a saved map. False when it could not be read, or the open map could not be saved first. */
   openMap: (id: string) => boolean;
-  /** Deletes a saved map for good. The open map cannot be deleted. */
-  deleteMap: (id: string) => void;
+  /** Deletes a saved map for good. The open map cannot be deleted. False when it could not be removed. */
+  deleteMap: (id: string) => boolean;
   /** Applies an edit. False when it was refused because it would grow the map past a limit. */
   commit: (project: Project, coalesce?: string) => boolean;
   undo: () => void;
@@ -148,6 +150,7 @@ export const useStore = create<State>((set, get) => {
     project: initial.project,
     mapId: initial.mapId,
     maps: listMaps(),
+    saveFailed: false,
     pauseAt: initial.pauseAt,
     past: [],
     future: [],
@@ -182,9 +185,12 @@ export const useStore = create<State>((set, get) => {
     },
 
     deleteMap: (id) => {
-      if (id === get().mapId) return;
-      removeMap(id);
+      if (id === get().mapId) return false;
+      const gone = removeMap(id);
       set({ maps: listMaps() });
+      // The room this frees may be what the open map was waiting for.
+      if (gone && unsaved) flushSave();
+      return gone;
     },
 
     commit: (project, coalesce) => {
@@ -366,16 +372,30 @@ export function flushSave(): void {
     unsaved = false;
     warnedAboutStorage = false;
     rememberOpen(mapId);
+    if (useStore.getState().saveFailed) useStore.setState({ saveFailed: false });
     const known = maps.find((map) => map.id === mapId);
     const summary: MapSummary = { id: mapId, name: project.name.trim() || 'My travel recap', trips: project.trips.length, savedAt: known && known.savedAt === 0 ? 0 : savedAt };
     useStore.setState({ maps: [summary, ...maps.filter((map) => map.id !== mapId)].sort((a, b) => b.savedAt - a.savedAt) });
     return;
   }
+  // The flag stays up until a save succeeds, so one passing message is not the only sign.
+  useStore.setState({ saveFailed: true });
   if (!warnedAboutStorage) {
     warnedAboutStorage = true;
     showToast('Your browser would not save this map. Use Save JSON on the Export tab to keep a copy, or delete a map you no longer need.', 'error');
   }
 }
+
+/**
+ * Call before waiting on a lookup, a file or an upload. The check it returns is false once
+ * another map has been opened, so a result that arrives late is not applied to the wrong map.
+ */
+export function onThisMap(): () => boolean {
+  const id = useStore.getState().mapId;
+  return () => useStore.getState().mapId === id;
+}
+
+export const OTHER_MAP_NOW = 'You opened another map while this was loading, so nothing was changed.';
 
 useStore.subscribe((state, previous) => {
   if (state.project === previous.project) return;

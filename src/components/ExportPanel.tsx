@@ -5,7 +5,7 @@ import { downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
 import { copyShareLink } from '../lib/share';
-import { useStore } from '../lib/store';
+import { OTHER_MAP_NOW, onThisMap, useStore } from '../lib/store';
 import { ExportCancelled, estimateExport, exportVideo, planExport, type ExportFps, type ExportPlan, type ExportQuality } from '../render/export';
 import { Button, Section, Segmented, TextInput } from './ui';
 
@@ -66,6 +66,7 @@ export function ExportPanel() {
   const project = useStore((s) => s.project);
   const mapId = useStore((s) => s.mapId);
   const maps = useStore((s) => s.maps);
+  const saveFailed = useStore((s) => s.saveFailed);
   const others = maps.filter((map) => map.id !== mapId);
   // Deleting a map cannot be undone, so the button asks once more before it does.
   const [deleting, setDeleting] = useState<string | null>(null);
@@ -97,7 +98,12 @@ export function ExportPanel() {
       showToast(`That file is ${formatBytes(file.size)}, more than the ${formatBytes(MAX_IMPORT_BYTES)} a map file can be.`, 'error');
       return;
     }
+    const here = onThisMap();
     const text = await file.text();
+    if (!here()) {
+      showToast(OTHER_MAP_NOW, 'info');
+      return;
+    }
     if (/\.gpx$/i.test(file.name) || /<gpx[\s>]/i.test(text.slice(0, 2000))) {
       const found = tripsFromGpx(parseGpx(text));
       if (found.length === 0) {
@@ -121,7 +127,7 @@ export function ExportPanel() {
       }
       if (!addTrips(trips, false)) return;
       player.restart();
-      showToast(`Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}${notes.length ? `. ${notes.join(' ')}` : ''}`, notes.length ? 'info' : 'success');
+      showToast(`Added ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name} to this map${notes.length ? `. ${notes.join(' ')}` : ''}`, notes.length ? 'info' : 'success');
       return;
     }
     let data: unknown;
@@ -136,9 +142,13 @@ export function ExportPanel() {
       showToast('That JSON file has no trips in it.', 'error');
       return;
     }
-    // An imported file opens as a new map and is saved at once: it was brought in on purpose.
+    // A project file opens as a new map and is saved at once: it was brought in on purpose.
     if (!loadProject(imported, { keep: true })) return;
     player.restart();
+    if (useStore.getState().saveFailed) {
+      showToast(`Opened ${imported.name}, but this browser is out of storage, so it is not saved here. Delete a map under My maps to make room, or keep the file.`, 'error');
+      return;
+    }
     const cut = cutByLimits(data);
     const notes = [
       cut.trips > 0 ? `${cut.trips} trip${cut.trips === 1 ? '' : 's'} past the first ${LIMITS.maxTrips} did not fit.` : '',
@@ -256,14 +266,21 @@ export function ExportPanel() {
         </div>
         <p className="mt-2 text-xs leading-relaxed text-zinc-500">
           <Download size={12} className="mr-1 inline" />
-          GPX tracks are simplified on import and play back along the recorded line. JSON keeps every setting.
+          A JSON project file opens as a new map and keeps every setting. A GPX file adds its routes to the map that is open; its tracks are
+          simplified and play back along the recorded line.
         </p>
       </Section>
 
       <Section title="My maps">
+        {saveFailed && (
+          <p className="mb-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2.5 py-2 text-xs leading-relaxed text-amber-200" data-unsaved>
+            The map that is open is not saved: this browser is out of storage. Delete a map you no longer need, or use Save JSON to keep a copy. It is saved as soon
+            as there is room.
+          </p>
+        )}
         {others.length === 0 ? (
           <p className="text-xs leading-relaxed text-zinc-500">
-            Each map you edit is saved in this browser. A shared link, a preset or an imported file opens as a new map, so it never replaces this one.
+            Each map you edit is saved in this browser. A shared link, a preset or a project file opens as a new map, so it never replaces this one.
           </p>
         ) : (
           <>
@@ -280,9 +297,12 @@ export function ExportPanel() {
                       data-open-map={map.id}
                       onClick={() => {
                         setDeleting(null);
+                        const leaving = mapId;
                         if (!openMap(map.id)) return;
                         player.restart();
-                        showToast(`Opened ${map.name}. The map you had open is still in My maps.`, 'success');
+                        // A link or a preset that was only looked at was never saved, so it is not promised back.
+                        const kept = useStore.getState().maps.some((m) => m.id === leaving);
+                        showToast(`Opened ${map.name}.${kept ? ' The map you had open is still in My maps.' : ''}`, 'success');
                       }}
                     >
                       Open
@@ -296,9 +316,10 @@ export function ExportPanel() {
                           setDeleting(map.id);
                           return;
                         }
-                        deleteMap(map.id);
+                        const gone = deleteMap(map.id);
                         setDeleting(null);
-                        showToast(`Deleted ${map.name}.`);
+                        if (gone) showToast(`Deleted ${map.name}.`);
+                        else showToast(`${map.name} could not be deleted from this browser.`, 'error');
                       }}
                     >
                       {deleting === map.id ? 'Delete for good?' : 'Delete'}
@@ -308,7 +329,7 @@ export function ExportPanel() {
               ))}
             </ul>
             <p className="mt-1.5 text-xs leading-relaxed text-zinc-500">
-              Saved in this browser. A shared link, a preset or an imported file opens as a new map, so it never replaces one of these.
+              Saved in this browser. A shared link, a preset or a project file opens as a new map, so it never replaces one of these.
             </p>
           </>
         )}

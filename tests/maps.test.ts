@@ -6,6 +6,8 @@ import { lastOpenId, listMaps, newMapId, readMap, rememberOpen, removeMap, write
 class FakeStorage {
   private data = new Map<string, string>();
   quota = Infinity;
+  /** Keys the browser refuses to read, as some do for a damaged entry. */
+  unreadable = new Set<string>();
   get length(): number {
     return this.data.size;
   }
@@ -13,6 +15,7 @@ class FakeStorage {
     return [...this.data.keys()][index] ?? null;
   }
   getItem(key: string): string | null {
+    if (this.unreadable.has(key)) throw new Error('The operation is insecure.');
     return this.data.get(key) ?? null;
   }
   setItem(key: string, value: string): void {
@@ -111,6 +114,29 @@ describe('saved maps', () => {
     expect(names()).toEqual(['A']);
     expect(readMap('broken')).toBeNull();
     expect(storage.getItem('everykm.map.broken')).toBe('{not json');
+  });
+
+  it('one entry the browser refuses to read does not hide the others', () => {
+    writeMap('a', map('A'), 1000);
+    writeMap('b', map('B'), 2000);
+    storage.unreadable.add('everykm.map.b');
+    expect(names()).toEqual(['A']);
+    expect(readMap('b')).toBeNull();
+    expect(readMap('a')?.name).toBe('A');
+    rememberOpen('b');
+    expect(listMaps().map((m) => m.id)).toEqual(['a']);
+  });
+
+  it('says whether a delete really removed the map', () => {
+    writeMap('a', map('A'), 1000);
+    expect(removeMap('a')).toBe(true);
+    expect(removeMap('never-there')).toBe(true);
+    writeMap('b', map('B'), 2000);
+    storage.removeItem = () => {
+      throw new Error('The operation is insecure.');
+    };
+    expect(removeMap('b')).toBe(false);
+    expect(names()).toEqual(['B']);
   });
 
   it('gives every new map an id that is not in use', () => {

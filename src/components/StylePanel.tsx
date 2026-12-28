@@ -12,7 +12,7 @@ import {
   type StatKey,
 } from '../engine';
 import { avatarFromFile } from '../lib/files';
-import { useStore } from '../lib/store';
+import { OTHER_MAP_NOW, onThisMap, useStore } from '../lib/store';
 import { MAP_STYLE_INFO } from '../render/mapStyles';
 import { Button, Field, Section, Segmented, Slider, Switch, TextInput, cx } from './ui';
 
@@ -182,8 +182,11 @@ export function StylePanel() {
               const file = e.target.files?.[0];
               e.target.value = '';
               if (!file) return;
+              const here = onThisMap();
               try {
-                updateSettings({ avatar: await avatarFromFile(file), marker: 'avatar' });
+                const avatar = await avatarFromFile(file);
+                if (here()) updateSettings({ avatar, marker: 'avatar' });
+                else showToast(OTHER_MAP_NOW, 'info');
               } catch (error) {
                 showToast(error instanceof Error ? error.message : 'Could not read that image.', 'error');
               }
