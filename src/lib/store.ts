@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import {
+  LIMITS,
   createStop,
   createTrip,
+  growthPastLimits,
   uid,
   type LngLat,
   type Place,
@@ -52,7 +54,8 @@ interface State {
   exportState: ExportState;
 
   loadProject: (project: Project) => void;
-  commit: (project: Project, coalesce?: string) => void;
+  /** Applies an edit. False when it was refused because it would grow the map past a limit. */
+  commit: (project: Project, coalesce?: string) => boolean;
   undo: () => void;
   redo: () => void;
   updateSettings: (patch: Partial<Settings>, coalesce?: string) => void;
@@ -124,6 +127,15 @@ export const useStore = create<State>((set, get) => {
     },
 
     commit: (project, coalesce) => {
+      // Every edit passes through here, so this is the one place the limits are enforced.
+      const broken = growthPastLimits(get().project, project);
+      if (broken) {
+        get().showToast(
+          broken === 'trips' ? `A map holds ${LIMITS.maxTrips} trips at most.` : `A trip holds ${LIMITS.maxStops} stops at most.`,
+          'error',
+        );
+        return false;
+      }
       const now = Date.now();
       const merge = !!coalesce && coalesce === lastCoalesce.key && now - lastCoalesce.at < COALESCE_MS;
       lastCoalesce = { key: coalesce ?? '', at: now };
@@ -132,6 +144,7 @@ export const useStore = create<State>((set, get) => {
         past: merge ? s.past : [...s.past, s.project].slice(-HISTORY_LIMIT),
         future: [],
       }));
+      return true;
     },
 
     undo: () => {
@@ -179,8 +192,7 @@ export const useStore = create<State>((set, get) => {
         const home = [...counts.values()].sort((a, b) => b.n - a.n)[0]?.stop;
         next = createTrip(home ? [home] : [], 'car');
       }
-      commit({ ...project, trips: [...project.trips, next] });
-      set((s) => ({ expanded: { ...s.expanded, [next.id]: true } }));
+      if (commit({ ...project, trips: [...project.trips, next] })) set((s) => ({ expanded: { ...s.expanded, [next.id]: true } }));
       return next.id;
     },
 

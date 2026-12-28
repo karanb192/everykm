@@ -1,6 +1,6 @@
 import { Download, FileJson, Film, Link2, MapPinned, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { EXPORT_SIZES, LIMITS, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
+import { EXPORT_SIZES, LIMITS, normalizeProject, parseGpx, serializeProject, thinList, toGpx, tripsFromGpx } from '../engine';
 import { downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
@@ -100,7 +100,8 @@ export function ExportPanel() {
         return;
       }
       const room = Math.max(0, LIMITS.maxTrips - project.trips.length);
-      const trips = found.slice(0, room);
+      // A recorded track can carry hundreds of named waypoints. The line itself is kept whole.
+      const trips = found.slice(0, room).map((trip) => (trip.stops.length > LIMITS.maxStops ? { ...trip, stops: thinList(trip.stops, LIMITS.maxStops) } : trip));
       if (trips.length === 0) {
         showToast(`A map holds ${LIMITS.maxTrips} trips at most, and this one is full.`, 'error');
         return;
@@ -224,7 +225,14 @@ export function ExportPanel() {
             <Upload size={15} />
             Import GPX or JSON
           </Button>
-          <Button onClick={() => downloadText(serializeProject(project), `${slug(project.name)}.json`, 'application/json')}>
+          <Button
+            onClick={() => {
+              const text = serializeProject(project);
+              downloadText(text, `${slug(project.name)}.json`, 'application/json');
+              const bytes = new Blob([text]).size;
+              if (bytes > MAX_IMPORT_BYTES) showToast(`This file is ${formatBytes(bytes)}. Import reads files up to ${formatBytes(MAX_IMPORT_BYTES)}, so it will not open here again as it is.`, 'error');
+            }}
+          >
             <FileJson size={15} />
             Save JSON
           </Button>

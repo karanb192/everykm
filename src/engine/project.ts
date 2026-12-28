@@ -181,11 +181,39 @@ function normalizeTrack(input: unknown): LngLat[] | undefined {
   return points.length > LIMITS.maxTrackPoints ? simplifyPath(points, 0.01, LIMITS.maxTrackPoints) : points;
 }
 
-export function normalizeTrip(input: unknown): Trip | null {
+/** The first and last items always stay; the ones between are sampled evenly. */
+export function thinList<T>(items: T[], max: number): T[] {
+  if (items.length <= max) return items;
+  if (max < 2) return items.slice(0, max);
+  return Array.from({ length: max }, (_, i) => items[Math.round((i * (items.length - 1)) / (max - 1))]);
+}
+
+/**
+ * Says which limit an edit would newly break. Work that is already past a limit can still be
+ * edited and saved; it just cannot grow further.
+ */
+export function growthPastLimits(previous: Project, next: Project): 'trips' | 'stops' | null {
+  if (next.trips.length > LIMITS.maxTrips && next.trips.length > previous.trips.length) return 'trips';
+  for (const trip of next.trips) {
+    if (trip.stops.length <= LIMITS.maxStops) continue;
+    const before = previous.trips.find((t) => t.id === trip.id)?.stops.length ?? 0;
+    if (trip.stops.length > before) return 'stops';
+  }
+  return null;
+}
+
+export interface NormalizeOptions {
+  /**
+   * False for the user's own saved work. The trip and stop limits bound what a link or a file
+   * can bring in; they must never trim what is already here.
+   */
+  caps?: boolean;
+}
+
+export function normalizeTrip(input: unknown, { caps = true }: NormalizeOptions = {}): Trip | null {
   if (!isRecord(input)) return null;
-  const stops = Array.isArray(input.stops)
-    ? input.stops.slice(0, LIMITS.maxStops).map(normalizeStop).filter((s): s is Stop => s !== null)
-    : [];
+  const offered = Array.isArray(input.stops) ? input.stops : [];
+  const stops = (caps ? offered.slice(0, LIMITS.maxStops) : offered).map(normalizeStop).filter((s): s is Stop => s !== null);
   const trip: Trip = {
     id: typeof input.id === 'string' && input.id ? input.id : uid('t'),
     mode: isTransportMode(input.mode) ? input.mode : 'car',
@@ -203,7 +231,8 @@ export function normalizeTrip(input: unknown): Trip | null {
 }
 
 /** Turns untrusted input (imported JSON, a share link, old saved state) into a valid project. */
-export function normalizeProject(input: unknown): Project {
+export function normalizeProject(input: unknown, options: NormalizeOptions = {}): Project {
+  const caps = options.caps ?? true;
   const p = isRecord(input) ? input : {};
   const seen = new Set<string>();
   const dedupe = <T extends { id: string }>(item: T, prefix: string): T => {
@@ -211,8 +240,9 @@ export function normalizeProject(input: unknown): Project {
     seen.add(item.id);
     return item;
   };
-  const trips = (Array.isArray(p.trips) ? p.trips.slice(0, LIMITS.maxTrips) : [])
-    .map(normalizeTrip)
+  const offered = Array.isArray(p.trips) ? p.trips : [];
+  const trips = (caps ? offered.slice(0, LIMITS.maxTrips) : offered)
+    .map((trip) => normalizeTrip(trip, options))
     .filter((t): t is Trip => t !== null)
     .map((t) => {
       dedupe(t, 't');
@@ -227,6 +257,7 @@ export function normalizeProject(input: unknown): Project {
   };
 }
 
+/** Compact on purpose: indented, a large map's file would be twice the size Import accepts. */
 export function serializeProject(project: Project): string {
-  return JSON.stringify(project, null, 2);
+  return JSON.stringify(project);
 }

@@ -7,7 +7,9 @@ export async function copyShareLink(): Promise<void> {
   const { project, showToast } = useStore.getState();
   const link = shareUrl(project);
   if (link === null) {
-    showToast('This map is too big for a share link. Use Save JSON on the Export tab and send the file instead.', 'error');
+    // A link leaves the avatar photo out. The file does not, so say so before it is sent on.
+    const photo = project.settings.avatar ? ' The file includes your avatar photo.' : '';
+    showToast(`This map is too big for a share link. Use Save JSON on the Export tab and send the file instead.${photo}`, 'error');
     return;
   }
   if (!(await copyText(link))) {

@@ -188,13 +188,13 @@ node scripts/build-preset-tracks.mjs # refetches road geometry for the terrain p
 
 ## Privacy
 
-There is no server and no analytics. Your project is saved in your browser's local storage. Share links contain the map itself, compressed into the URL. An uploaded avatar never leaves your device and is left out of share links.
+There is no server and no analytics. Your project is saved in your browser's local storage. Share links contain the map itself, compressed into the URL. An uploaded avatar never leaves your device and is left out of share links. It is part of a project file you save with Save JSON, so it travels with that file if you send it to someone.
 
 The only network requests are map tiles, fonts for map labels, and the place search and road routing you trigger yourself.
 
 ## Limits worth knowing
 
-- A map holds up to 300 trips of up to 200 stops each. A share link holds about seventy trips with full road tracks; a bigger map is shared as a JSON file. Imported files can be up to 25 MB and an avatar photo up to 30 MB.
+- A map holds up to 300 trips of up to 200 stops each. The editor refuses to go past that, and a file or link that brings more is cut to the limit with a notice. A map you already saved is never trimmed. A share link holds about seventy trips with full road tracks; a bigger map is shared as a JSON file. Imported files can be up to 25 MB and an avatar photo up to 30 MB.
 - The app keeps one map per browser. Opening a share link or a preset replaces the map you had open, and your next edit saves over it. Use Save JSON on the Export tab to keep a copy first.
 - Export speed depends on your GPU and connection, because each frame waits for its tiles.
 - The public OSRM and Nominatim servers are shared and rate limited. For heavy use, point `src/lib/geocode.ts` at your own.

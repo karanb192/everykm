@@ -1,6 +1,21 @@
 import LZString from 'lz-string';
 import { describe, expect, it } from 'vitest';
-import { LIMITS, LINK_LIMITS, createProject, createTrip, decodeProject, encodeLink, encodeProject, inflateLink, normalizeProject, type LngLat } from '../src/engine';
+import {
+  LIMITS,
+  LINK_LIMITS,
+  createProject,
+  createTrip,
+  decodeProject,
+  encodeLink,
+  encodeProject,
+  growthPastLimits,
+  inflateLink,
+  normalizeProject,
+  serializeProject,
+  thinList,
+  type LngLat,
+  type Project,
+} from '../src/engine';
 
 const pack = (text: string) => LZString.compressToEncodedURIComponent(text);
 
@@ -102,5 +117,80 @@ describe('limits on untrusted projects', () => {
     expect(out.length).toBeLessThanOrEqual(LIMITS.maxTrackPoints);
     expect(out[0]).toEqual(track[0]);
     expect(out[out.length - 1]).toEqual(track[track.length - 1]);
+  });
+});
+
+describe('limits never trim work that is already saved', () => {
+  const place = (i: number) => ({ name: `P${i}`, lat: (i % 80) - 40, lng: (i % 300) - 150 });
+  const big = (trips: number, stops = 2): Project =>
+    createProject(Array.from({ length: trips }, (_, t) => createTrip(Array.from({ length: stops }, (_, s) => place(t + s)), 'car', `T${t}`)));
+
+  it('reopening saved work keeps every trip and stop, however many', () => {
+    const saved = JSON.parse(JSON.stringify(big(LIMITS.maxTrips + 1)));
+    expect(normalizeProject(saved, { caps: false }).trips).toHaveLength(LIMITS.maxTrips + 1);
+    const long = JSON.parse(JSON.stringify(big(1, LIMITS.maxStops + 1)));
+    expect(normalizeProject(long, { caps: false }).trips[0].stops).toHaveLength(LIMITS.maxStops + 1);
+  });
+
+  it('an edit may not grow a map past a limit', () => {
+    const full = big(LIMITS.maxTrips);
+    const grown = { ...full, trips: [...full.trips, createTrip([place(1), place(2)])] };
+    expect(growthPastLimits(full, grown)).toBe('trips');
+    const trip = big(1, LIMITS.maxStops);
+    const longer = { ...trip, trips: [{ ...trip.trips[0], stops: [...trip.trips[0].stops, { id: 'x', ...place(9) }] }] };
+    expect(growthPastLimits(trip, longer)).toBe('stops');
+    expect(growthPastLimits(big(3), big(4))).toBeNull();
+  });
+
+  it('a map already past a limit can still be edited, renamed and shrunk', () => {
+    const over = big(LIMITS.maxTrips + 5);
+    expect(growthPastLimits(over, { ...over, name: 'Renamed' })).toBeNull();
+    expect(growthPastLimits(over, { ...over, trips: over.trips.slice(1) })).toBeNull();
+    expect(growthPastLimits(over, { ...over, trips: [...over.trips, createTrip([place(1), place(2)])] })).toBe('trips');
+    const longTrip = big(1, LIMITS.maxStops + 5);
+    const renamed = { ...longTrip, trips: [{ ...longTrip.trips[0], title: 'Renamed' }] };
+    expect(growthPastLimits(longTrip, renamed)).toBeNull();
+  });
+
+  it('thins a long list evenly and keeps both ends', () => {
+    const items = Array.from({ length: 1001 }, (_, i) => i);
+    const out = thinList(items, 11);
+    expect(out).toEqual([0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
+    expect(thinList([1, 2, 3], 5)).toEqual([1, 2, 3]);
+  });
+});
+
+describe('what the app writes, it can read back', () => {
+  const stops = [{ name: 'A', lat: 0, lng: 0 }, { name: 'B', lat: 1, lng: 1 }];
+
+  it('refuses to make a link that packs small but unpacks past the limit', () => {
+    // The same long track on every trip packs to almost nothing and unpacks to a lot.
+    const track: LngLat[] = Array.from({ length: 800 }, (_, i) => [77 + i * 0.01, 28 + i * 0.01]);
+    const repetitive = createProject(Array.from({ length: 40 }, () => ({ ...createTrip(stops), track, trackSource: 'gpx' as const })));
+    const limits = { encodedChars: 1_000_000, jsonChars: 20_000 };
+    expect(encodeProject(repetitive).length).toBeLessThan(limits.encodedChars);
+    expect(encodeLink(repetitive, limits)).toBeNull();
+    expect(encodeLink(repetitive)).not.toBeNull();
+  });
+
+  it('every link it does make opens again with every trip', () => {
+    for (const count of [1, 7, 60, LIMITS.maxTrips]) {
+      const project = createProject(Array.from({ length: count }, () => createTrip(stops)));
+      const link = encodeLink(project);
+      expect(link).not.toBeNull();
+      expect(decodeProject(link!)?.trips).toHaveLength(count);
+    }
+  });
+
+  it('refuses a link for a map with more trips than a link can carry back', () => {
+    const over = createProject(Array.from({ length: LIMITS.maxTrips + 1 }, () => createTrip(stops)));
+    expect(encodeLink(over)).toBeNull();
+  });
+
+  it('saves a project file without indentation, and reads it back whole', () => {
+    const project = createProject([createTrip(stops, 'train', 'Trip')], {}, 'Backup');
+    const text = serializeProject(project);
+    expect(text).not.toContain('\n');
+    expect(normalizeProject(JSON.parse(text))).toEqual(project);
   });
 });
