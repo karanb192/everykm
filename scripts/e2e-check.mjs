@@ -80,6 +80,38 @@ const osmRows = await page.locator('[role="option"]:has-text("OSM")').count();
 check('an explicit search asks OpenStreetMap once', nominatimCalls === 1 && osmRows > 0, `${nominatimCalls} request, ${osmRows} results`);
 await page.fill('input[placeholder="Add next stop…"]', '');
 
+// A place search server that is busy must say so, allow another try, and never cost a pasted trip a stop.
+let busy = true;
+let busyCalls = 0;
+await page.route('**/nominatim.openstreetmap.org/**', (route) => {
+  if (!busy) return route.continue();
+  busyCalls += 1;
+  return route.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
+});
+await page.fill('input[placeholder="Add next stop…"]', 'Kibber');
+await page.click('[data-action="search-online"]');
+await page.waitForFunction(() => /busy right now/.test(document.body.textContent ?? ''), null, { timeout: 15000 }).catch(() => {});
+const busyText = await page.evaluate(() => /The free place search server is busy right now/.test(document.body.textContent ?? ''));
+const canRetry = await page.locator('[data-action="search-online"]').count();
+check('a busy place search says so and can be tried again', busyText && canRetry === 1 && busyCalls === 1, `message shown ${busyText}, retry offered ${canRetry}, ${busyCalls} request`);
+await page.fill('input[placeholder="Add next stop…"]', '');
+const tripsBeforeBusyPaste = (await project()).trips.length;
+const busyPaste = 'Hills: Delhi -> Zzyzxtown Nowhere -> Agra';
+await page.fill('textarea[aria-label="Paste an itinerary"]', busyPaste);
+await page.getByRole('button', { name: 'Add to trips' }).click();
+await page.waitForFunction(() => /Nothing was built/.test(window.everykm.store.getState().toast?.message ?? ''), null, { timeout: 15000 }).catch(() => {});
+const afterBusyPaste = await page.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '', text: document.querySelector('textarea[aria-label="Paste an itinerary"]').value }));
+check(
+  'a paste whose place could not be looked up builds nothing and keeps its text',
+  afterBusyPaste.trips === tripsBeforeBusyPaste && /busy right now.*Nothing was built/.test(afterBusyPaste.toast) && afterBusyPaste.text === busyPaste,
+  JSON.stringify(afterBusyPaste),
+);
+await page.fill('textarea[aria-label="Paste an itinerary"]', '');
+busy = false;
+await page.unroute('**/nominatim.openstreetmap.org/**');
+// The browser logs each simulated 503. Those are this check's own doing, not the app's.
+for (let i = errors.length - 1; i >= 0; i--) if (/status of 503/.test(errors[i])) errors.splice(i, 1);
+
 const before = await page.evaluate(() => ({ playing: window.everykm.player.getSnapshot().playing, trips: window.everykm.store.getState().project.trips.length }));
 await page.getByRole('button', { name: 'Add trip' }).focus();
 await page.keyboard.press('Space');

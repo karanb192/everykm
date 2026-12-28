@@ -1,7 +1,7 @@
 import { Globe, Loader2, Search } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Place } from '../engine';
-import { geocode } from '../lib/geocode';
+import { LookupError, geocode } from '../lib/geocode';
 import { searchLocal } from '../lib/places';
 import { Flag } from './icons';
 import { cx } from './ui';
@@ -14,7 +14,7 @@ type Remote =
   | { status: 'idle' }
   | { status: 'loading'; query: string }
   | { status: 'done'; query: string; places: Result[] }
-  | { status: 'failed'; query: string };
+  | { status: 'failed'; query: string; message: string };
 
 const sameSpot = (a: Place, b: Place) => Math.abs(a.lat - b.lat) < 0.05 && Math.abs(a.lng - b.lng) < 0.05;
 const MIN_ONLINE_QUERY = 3;
@@ -39,7 +39,9 @@ export function CitySearch({ placeholder, onPick, autoFocus }: { placeholder: st
   const local: Result[] = q ? searchLocal(q, 7).map((p) => ({ ...p, source: 'bundled' })) : [];
   const online = remote.status === 'done' && remote.query === q ? remote.places.filter((r) => !local.some((l) => sameSpot(l, r))) : [];
   const results = [...local, ...online];
-  const canSearchOnline = q.length >= MIN_ONLINE_QUERY && !(remote.status !== 'idle' && remote.query === q);
+  // A search that failed can be tried again; one that is running or answered cannot.
+  const asked = (remote.status === 'loading' || remote.status === 'done') && remote.query === q;
+  const canSearchOnline = q.length >= MIN_ONLINE_QUERY && !asked;
   const rows = results.length + (canSearchOnline ? 1 : 0);
   const loading = remote.status === 'loading' && remote.query === q;
   const showList = open && q.length > 0;
@@ -80,8 +82,10 @@ export function CitySearch({ placeholder, onPick, autoFocus }: { placeholder: st
         if (controller.signal.aborted) return;
         setRemote({ status: 'done', query: q, places: places.map((p): Result => ({ ...p, source: 'osm' })) });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setRemote({ status: 'failed', query: q });
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        const message = error instanceof LookupError ? error.message : 'OpenStreetMap could not be reached. Check your connection and try again.';
+        setRemote({ status: 'failed', query: q, message });
       });
   };
 
@@ -102,7 +106,7 @@ export function CitySearch({ placeholder, onPick, autoFocus }: { placeholder: st
   const optionId = (index: number) => `${baseId}-option-${index}`;
   let status = '';
   if (loading) status = 'Searching OpenStreetMap…';
-  else if (remote.status === 'failed' && remote.query === q) status = 'OpenStreetMap could not be reached. Check your connection and try again.';
+  else if (remote.status === 'failed' && remote.query === q) status = remote.message;
   else if (remote.status === 'done' && remote.query === q && online.length === 0) status = results.length ? 'OpenStreetMap found nothing more.' : 'No place found by that name.';
   else if (results.length === 0 && q.length < MIN_ONLINE_QUERY) status = 'Keep typing to search';
 
