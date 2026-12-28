@@ -52,7 +52,7 @@ function savedProject(): Project | null {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY);
     // An emptied project is still the user's project: restore it instead of bringing the demo back.
-    return saved ? normalizeProject(JSON.parse(saved)) : null;
+    return saved ? normalizeProject(JSON.parse(saved), { caps: false }) : null;
   } catch {
     return null;
   }

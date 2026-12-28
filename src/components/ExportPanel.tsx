@@ -1,6 +1,6 @@
 import { Download, FileJson, Film, Link2, MapPinned, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { EXPORT_SIZES, LIMITS, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
+import { EXPORT_SIZES, LIMITS, cutByLimits, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
 import { downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
@@ -99,19 +99,24 @@ export function ExportPanel() {
         showToast('That GPX file has no tracks, routes or waypoints to import.', 'error');
         return;
       }
+      // A route with more named stops than a trip holds is left out whole. Dropping some of its
+      // stops would change the route, or leave its shape in a track that the next edit discards.
+      const fits = found.filter((trip) => trip.stops.length <= LIMITS.maxStops);
+      const tooLong = found.length - fits.length;
       const room = Math.max(0, LIMITS.maxTrips - project.trips.length);
-      const trips = found.slice(0, room);
+      const trips = fits.slice(0, room);
+      const left = fits.length - trips.length;
+      const notes = [
+        tooLong > 0 ? `${tooLong} route${tooLong === 1 ? ' names' : 's name'} more than ${LIMITS.maxStops} stops, which is all a trip holds, and ${tooLong === 1 ? 'was' : 'were'} left out. Remove some waypoints from the file and import it again.` : '',
+        left > 0 ? `${left} more trip${left === 1 ? '' : 's'} did not fit: a map holds ${LIMITS.maxTrips}.` : '',
+      ].filter(Boolean);
       if (trips.length === 0) {
-        showToast(`A map holds ${LIMITS.maxTrips} trips at most, and this one is full.`, 'error');
+        showToast(notes.length ? `Nothing was imported from ${file.name}. ${notes.join(' ')}` : `A map holds ${LIMITS.maxTrips} trips at most, and this one is full.`, 'error');
         return;
       }
-      addTrips(trips, false);
+      if (!addTrips(trips, false)) return;
       player.restart();
-      const left = found.length - trips.length;
-      showToast(
-        `Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}` + (left > 0 ? `. ${left} more did not fit: a map holds ${LIMITS.maxTrips} trips.` : ''),
-        left > 0 ? 'info' : 'success',
-      );
+      showToast(`Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}${notes.length ? `. ${notes.join(' ')}` : ''}`, notes.length ? 'info' : 'success');
       return;
     }
     let data: unknown;
@@ -128,9 +133,12 @@ export function ExportPanel() {
     }
     loadProject(imported);
     player.restart();
-    const offered = Array.isArray((data as { trips?: unknown }).trips) ? (data as { trips: unknown[] }).trips.length : 0;
-    if (offered > LIMITS.maxTrips) showToast(`Opened ${imported.name} with its first ${LIMITS.maxTrips} trips. A map holds no more than that.`, 'info');
-    else showToast(`Opened ${imported.name}`, 'success');
+    const cut = cutByLimits(data);
+    const notes = [
+      cut.trips > 0 ? `${cut.trips} trip${cut.trips === 1 ? '' : 's'} past the first ${LIMITS.maxTrips} did not fit.` : '',
+      cut.stops > 0 ? `${cut.stops} stop${cut.stops === 1 ? '' : 's'} past the first ${LIMITS.maxStops} of a trip did not fit.` : '',
+    ].filter(Boolean);
+    showToast(`Opened ${imported.name}${notes.length ? `. ${notes.join(' ')}` : ''}`, notes.length ? 'info' : 'success');
   };
 
   return (
@@ -224,7 +232,14 @@ export function ExportPanel() {
             <Upload size={15} />
             Import GPX or JSON
           </Button>
-          <Button onClick={() => downloadText(serializeProject(project), `${slug(project.name)}.json`, 'application/json')}>
+          <Button
+            onClick={() => {
+              const text = serializeProject(project);
+              downloadText(text, `${slug(project.name)}.json`, 'application/json');
+              const bytes = new Blob([text]).size;
+              if (bytes > MAX_IMPORT_BYTES) showToast(`This file is ${formatBytes(bytes)}. Import reads files up to ${formatBytes(MAX_IMPORT_BYTES)}, so it will not open here again as it is.`, 'error');
+            }}
+          >
             <FileJson size={15} />
             Save JSON
           </Button>

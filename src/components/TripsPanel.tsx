@@ -61,7 +61,8 @@ function QuickPaste() {
       showToast('Your trips changed while places were being looked up, so nothing was replaced. Press Build map again.', 'info');
       return;
     }
-    addTrips(trips, replace);
+    // A refusal has already said why. The text stays so it can be shortened and tried again.
+    if (!addTrips(trips, replace)) return;
     player.restart();
     showToast(
       `${replace ? 'Built' : 'Added'} ${trips.length} trip${trips.length === 1 ? '' : 's'}${missing.length ? `. Not found: ${missing.join(', ')}` : ''}`,

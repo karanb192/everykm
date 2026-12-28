@@ -1,6 +1,6 @@
 import LZString from 'lz-string';
 import { inflateLink } from './inflate';
-import { DEFAULT_SETTINGS, normalizeProject } from './project';
+import { DEFAULT_SETTINGS, LIMITS, normalizeProject } from './project';
 import { TRANSPORT_MODES, type LngLat, type Project, type Settings, type Stop } from './types';
 
 const PREFIX = 'r1.';
@@ -130,7 +130,8 @@ function compactProject(project: Project): CompactProject {
 }
 
 function expandProject(compact: CompactProject): unknown {
-  const trips = (Array.isArray(compact.t) ? compact.t : []).map((t) => ({
+  // Cut to the trip limit before any track is unpacked, so the limit bounds the work too.
+  const trips = (Array.isArray(compact.t) ? compact.t.slice(0, LIMITS.maxTrips) : []).map((t) => ({
     title: t.n,
     mode: TRANSPORT_MODES[t.m] ?? 'car',
     color: t.c,
@@ -153,10 +154,15 @@ export function encodeProject(project: Project): string {
   return PREFIX + LZString.compressToEncodedURIComponent(JSON.stringify(compactProject(project)));
 }
 
-/** Like `encodeProject`, but null for a map too big for a link that `decodeProject` would open. */
+/**
+ * Like `encodeProject`, but null for a map that `decodeProject` would not open again. The link
+ * is opened here to find out, so the two can never disagree about a limit.
+ */
 export function encodeLink(project: Project, limits: LinkLimits = LINK_LIMITS): string | null {
   const encoded = encodeProject(project);
-  return encoded.length - PREFIX.length > limits.encodedChars ? null : encoded;
+  const reopened = decodeProject(encoded, limits);
+  if (!reopened || reopened.trips.length !== project.trips.length) return null;
+  return reopened.trips.every((trip, i) => trip.stops.length === project.trips[i].stops.length) ? encoded : null;
 }
 
 /** Reverse of `encodeProject`. Returns null for anything that is not a valid share string. */
