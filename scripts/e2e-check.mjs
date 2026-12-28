@@ -226,6 +226,13 @@ check('editing it and reloading loses no trip', kept.name === 'Crowded, renamed'
 await crowded.evaluate(() => window.everykm.store.getState().duplicateTrip('t0'));
 const grown = await crowded.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '' }));
 check('a full map refuses one more trip and says why', grown.trips === 301 && /300 trips/.test(grown.toast), JSON.stringify(grown));
+await crowded.click('[data-tab="trips"]');
+const draft = 'One more: Delhi -> Agra (train)';
+await crowded.fill('textarea[aria-label="Paste an itinerary"]', draft);
+await crowded.getByRole('button', { name: 'Add to trips' }).click();
+await crowded.waitForTimeout(600);
+const refused = await crowded.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '', text: document.querySelector('textarea[aria-label="Paste an itinerary"]').value }));
+check('a paste the map has no room for is refused, says why and keeps its text', refused.trips === 301 && /300 trips/.test(refused.toast) && refused.text === draft, JSON.stringify(refused));
 await crowded.close();
 
 for (const hash of ['#p=%', '#p=%E0%A4%A', '#p=r1.not-a-real-link']) {

@@ -189,6 +189,29 @@ export function thinList<T>(items: T[], max: number): T[] {
 }
 
 /**
+ * Brings a trip down to the stop limit. The line through all of its stops is kept as the trip's
+ * track first, so dropping a stop never shortens or straightens the route.
+ */
+export function capStops(trip: Trip, max: number = LIMITS.maxStops): { trip: Trip; dropped: number } {
+  if (trip.stops.length <= max) return { trip, dropped: 0 };
+  const track = trip.track ?? trip.stops.map((stop): LngLat => [stop.lng, stop.lat]);
+  return {
+    trip: { ...trip, stops: thinList(trip.stops, max), track, trackSource: trip.trackSource ?? 'gpx' },
+    dropped: trip.stops.length - max,
+  };
+}
+
+/** How much of a raw project `normalizeProject` will cut, so the app can say so. */
+export function cutByLimits(input: unknown): { trips: number; stops: number } {
+  const offered = isRecord(input) && Array.isArray(input.trips) ? input.trips : [];
+  let stops = 0;
+  for (const trip of offered.slice(0, LIMITS.maxTrips)) {
+    if (isRecord(trip) && Array.isArray(trip.stops)) stops += Math.max(0, trip.stops.length - LIMITS.maxStops);
+  }
+  return { trips: Math.max(0, offered.length - LIMITS.maxTrips), stops };
+}
+
+/**
  * Says which limit an edit would newly break. Work that is already past a limit can still be
  * edited and saved; it just cannot grow further.
  */

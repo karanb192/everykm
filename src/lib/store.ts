@@ -62,7 +62,8 @@ interface State {
   renameProject: (name: string) => void;
 
   addTrip: (trip?: Trip) => string;
-  addTrips: (trips: Trip[], replace: boolean) => void;
+  /** False when the trips were refused because they would grow the map past a limit. */
+  addTrips: (trips: Trip[], replace: boolean) => boolean;
   updateTrip: (id: string, patch: Partial<Trip>, coalesce?: string) => void;
   removeTrip: (id: string) => void;
   moveTrip: (id: string, direction: -1 | 1) => void;
@@ -198,7 +199,7 @@ export const useStore = create<State>((set, get) => {
 
     addTrips: (trips, replace) => {
       const { project, commit } = get();
-      commit({ ...project, trips: replace ? trips : [...project.trips, ...trips] });
+      return commit({ ...project, trips: replace ? trips : [...project.trips, ...trips] });
     },
 
     updateTrip: (id, patch, coalesce) => mapTrip(id, (t) => ({ ...t, ...patch }), coalesce),

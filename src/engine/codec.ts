@@ -161,7 +161,8 @@ export function encodeProject(project: Project): string {
 export function encodeLink(project: Project, limits: LinkLimits = LINK_LIMITS): string | null {
   const encoded = encodeProject(project);
   const reopened = decodeProject(encoded, limits);
-  return reopened && reopened.trips.length === project.trips.length ? encoded : null;
+  if (!reopened || reopened.trips.length !== project.trips.length) return null;
+  return reopened.trips.every((trip, i) => trip.stops.length === project.trips[i].stops.length) ? encoded : null;
 }
 
 /** Reverse of `encodeProject`. Returns null for anything that is not a valid share string. */

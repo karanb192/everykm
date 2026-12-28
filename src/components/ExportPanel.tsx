@@ -1,6 +1,6 @@
 import { Download, FileJson, Film, Link2, MapPinned, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { EXPORT_SIZES, LIMITS, normalizeProject, parseGpx, serializeProject, thinList, toGpx, tripsFromGpx } from '../engine';
+import { EXPORT_SIZES, LIMITS, capStops, cutByLimits, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
 import { downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
@@ -100,19 +100,22 @@ export function ExportPanel() {
         return;
       }
       const room = Math.max(0, LIMITS.maxTrips - project.trips.length);
-      // A recorded track can carry hundreds of named waypoints. The line itself is kept whole.
-      const trips = found.slice(0, room).map((trip) => (trip.stops.length > LIMITS.maxStops ? { ...trip, stops: thinList(trip.stops, LIMITS.maxStops) } : trip));
+      // A file can name hundreds of waypoints. The route keeps its full line; only the named stops are sampled.
+      const capped = found.slice(0, room).map((trip) => capStops(trip));
+      const trips = capped.map((c) => c.trip);
       if (trips.length === 0) {
         showToast(`A map holds ${LIMITS.maxTrips} trips at most, and this one is full.`, 'error');
         return;
       }
-      addTrips(trips, false);
+      if (!addTrips(trips, false)) return;
       player.restart();
       const left = found.length - trips.length;
-      showToast(
-        `Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}` + (left > 0 ? `. ${left} more did not fit: a map holds ${LIMITS.maxTrips} trips.` : ''),
-        left > 0 ? 'info' : 'success',
-      );
+      const dropped = capped.reduce((sum, c) => sum + c.dropped, 0);
+      const notes = [
+        left > 0 ? `${left} more trip${left === 1 ? '' : 's'} did not fit: a map holds ${LIMITS.maxTrips}.` : '',
+        dropped > 0 ? `${dropped} named stop${dropped === 1 ? ' was' : 's were'} left out: a trip holds ${LIMITS.maxStops}. The route itself is whole.` : '',
+      ].filter(Boolean);
+      showToast(`Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}${notes.length ? `. ${notes.join(' ')}` : ''}`, notes.length ? 'info' : 'success');
       return;
     }
     let data: unknown;
@@ -129,9 +132,12 @@ export function ExportPanel() {
     }
     loadProject(imported);
     player.restart();
-    const offered = Array.isArray((data as { trips?: unknown }).trips) ? (data as { trips: unknown[] }).trips.length : 0;
-    if (offered > LIMITS.maxTrips) showToast(`Opened ${imported.name} with its first ${LIMITS.maxTrips} trips. A map holds no more than that.`, 'info');
-    else showToast(`Opened ${imported.name}`, 'success');
+    const cut = cutByLimits(data);
+    const notes = [
+      cut.trips > 0 ? `${cut.trips} trip${cut.trips === 1 ? '' : 's'} past the first ${LIMITS.maxTrips} did not fit.` : '',
+      cut.stops > 0 ? `${cut.stops} stop${cut.stops === 1 ? '' : 's'} past the first ${LIMITS.maxStops} of a trip did not fit.` : '',
+    ].filter(Boolean);
+    showToast(`Opened ${imported.name}${notes.length ? `. ${notes.join(' ')}` : ''}`, notes.length ? 'info' : 'success');
   };
 
   return (
