@@ -8,9 +8,8 @@ import { StylePanel } from './components/StylePanel';
 import { Transport } from './components/Transport';
 import { TripsPanel } from './components/TripsPanel';
 import { Button, IconButton, cx } from './components/ui';
-import { shareUrl } from './lib/boot';
-import { copyText } from './lib/files';
 import { player } from './lib/player';
+import { copyShareLink } from './lib/share';
 import { useStore, type Tab } from './lib/store';
 import { PRESETS } from './presets';
 import { MAP_STYLE_INFO } from './render/mapStyles';
@@ -24,7 +23,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
 function Header() {
   const canUndo = useStore((s) => s.past.length > 0);
   const canRedo = useStore((s) => s.future.length > 0);
-  const { undo, redo, loadProject, setTab, setFocusMode, showToast } = useStore.getState();
+  const { undo, redo, loadProject, setTab, setFocusMode } = useStore.getState();
   return (
     <header className="flex h-14 shrink-0 items-center gap-1.5 border-b border-white/10 bg-zinc-950 px-3 lg:gap-2 lg:px-5">
       <Logo />
@@ -56,10 +55,7 @@ function Header() {
       </IconButton>
       <IconButton
         label="Copy share link"
-        onClick={async () => {
-          const ok = await copyText(shareUrl(useStore.getState().project));
-          showToast(ok ? 'Share link copied.' : 'Could not copy the link.', ok ? 'success' : 'error');
-        }}
+        onClick={() => void copyShareLink()}
       >
         <Share2 size={16} />
       </IconButton>

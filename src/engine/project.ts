@@ -57,6 +57,10 @@ export const LIMITS = {
   zoomOffset: [-2.5, 2.5],
   terrainExaggeration: [0.5, 3],
   maxTrackPoints: 1500,
+  /** A recorded track longer than this is sampled down before it is thinned, to bound the work. */
+  maxTrackInput: 200_000,
+  maxTrips: 300,
+  maxStops: 200,
 } as const;
 
 let counter = 0;
@@ -163,8 +167,10 @@ function coordinate(value: unknown): number {
 
 function normalizeTrack(input: unknown): LngLat[] | undefined {
   if (!Array.isArray(input)) return undefined;
+  const step = Math.ceil(input.length / LIMITS.maxTrackInput);
+  const sampled = step > 1 ? input.filter((_, i) => i % step === 0 || i === input.length - 1) : input;
   const points: LngLat[] = [];
-  for (const p of input) {
+  for (const p of sampled) {
     if (!Array.isArray(p) || p.length < 2) continue;
     const lng = coordinate(p[0]);
     const lat = coordinate(p[1]);
@@ -177,7 +183,9 @@ function normalizeTrack(input: unknown): LngLat[] | undefined {
 
 export function normalizeTrip(input: unknown): Trip | null {
   if (!isRecord(input)) return null;
-  const stops = Array.isArray(input.stops) ? input.stops.map(normalizeStop).filter((s): s is Stop => s !== null) : [];
+  const stops = Array.isArray(input.stops)
+    ? input.stops.slice(0, LIMITS.maxStops).map(normalizeStop).filter((s): s is Stop => s !== null)
+    : [];
   const trip: Trip = {
     id: typeof input.id === 'string' && input.id ? input.id : uid('t'),
     mode: isTransportMode(input.mode) ? input.mode : 'car',
@@ -203,7 +211,7 @@ export function normalizeProject(input: unknown): Project {
     seen.add(item.id);
     return item;
   };
-  const trips = (Array.isArray(p.trips) ? p.trips : [])
+  const trips = (Array.isArray(p.trips) ? p.trips.slice(0, LIMITS.maxTrips) : [])
     .map(normalizeTrip)
     .filter((t): t is Trip => t !== null)
     .map((t) => {

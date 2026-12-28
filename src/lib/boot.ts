@@ -1,4 +1,4 @@
-import { decodeProject, encodeProject, normalizeProject, type Project } from '../engine';
+import { LINK_LIMITS, decodeProject, encodeLink, normalizeProject, type Project } from '../engine';
 import { PRESETS, globeHubPreset } from '../presets';
 
 const STORAGE_KEY = 'everykm.project.v1';
@@ -11,12 +11,10 @@ export interface BootOptions {
   notice: string | null;
 }
 
-/** Share links longer than this are not decoded. A full year of road tracks is a few thousand characters. */
-const MAX_SHARE_LENGTH = 400_000;
-
 function projectFromHash(): Project | null {
   const hash = window.location.hash.match(/[#&]p=([^&]+)/);
-  if (!hash || hash[1].length > MAX_SHARE_LENGTH) return null;
+  // Percent-escapes can triple the length. Anything longer is not worth unescaping.
+  if (!hash || hash[1].length > LINK_LIMITS.encodedChars * 3) return null;
   try {
     // decodeURIComponent throws on a truncated percent escape such as "#p=%".
     return decodeProject(decodeURIComponent(hash[1]));
@@ -70,6 +68,8 @@ export function saveProject(project: Project): boolean {
   }
 }
 
-export function shareUrl(project: Project): string {
-  return `${window.location.origin}${window.location.pathname}#p=${encodeProject(project)}`;
+/** Null when the map is too big for a link this app would open again. */
+export function shareUrl(project: Project): string | null {
+  const encoded = encodeLink(project);
+  return encoded === null ? null : `${window.location.origin}${window.location.pathname}#p=${encoded}`;
 }

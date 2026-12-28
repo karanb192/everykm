@@ -20,8 +20,11 @@ export function formatBytes(bytes: number): string {
 }
 
 /** Shrinks an uploaded photo to a small square data URL so it fits comfortably in saved state. */
+const MAX_PHOTO_BYTES = 30 * 1024 * 1024;
+
 export async function avatarFromFile(file: File, size = 256): Promise<string> {
   if (!file.type.startsWith('image/')) throw new Error('Please choose an image file.');
+  if (file.size > MAX_PHOTO_BYTES) throw new Error(`That photo is ${formatBytes(file.size)}. Choose one under ${formatBytes(MAX_PHOTO_BYTES)}.`);
   const bitmap = await createImageBitmap(file);
   try {
     const canvas = document.createElement('canvas');

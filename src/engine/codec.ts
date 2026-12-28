@@ -1,8 +1,20 @@
 import LZString from 'lz-string';
+import { inflateLink } from './inflate';
 import { DEFAULT_SETTINGS, normalizeProject } from './project';
 import { TRANSPORT_MODES, type LngLat, type Project, type Settings, type Stop } from './types';
 
 const PREFIX = 'r1.';
+
+/**
+ * How big a link may be. `encodedChars` covers about seventy trips with full road tracks, and
+ * `jsonChars` is what such a link unpacks to, with room to spare. A link over either is refused.
+ */
+export const LINK_LIMITS: LinkLimits = { encodedChars: 400_000, jsonChars: 5_000_000 };
+
+export interface LinkLimits {
+  encodedChars: number;
+  jsonChars: number;
+}
 
 /**
  * A link leaves out every setting that equals its value here, so these are frozen for the "r1."
@@ -141,11 +153,17 @@ export function encodeProject(project: Project): string {
   return PREFIX + LZString.compressToEncodedURIComponent(JSON.stringify(compactProject(project)));
 }
 
+/** Like `encodeProject`, but null for a map too big for a link that `decodeProject` would open. */
+export function encodeLink(project: Project, limits: LinkLimits = LINK_LIMITS): string | null {
+  const encoded = encodeProject(project);
+  return encoded.length - PREFIX.length > limits.encodedChars ? null : encoded;
+}
+
 /** Reverse of `encodeProject`. Returns null for anything that is not a valid share string. */
-export function decodeProject(encoded: string): Project | null {
+export function decodeProject(encoded: string, limits: LinkLimits = LINK_LIMITS): Project | null {
   try {
-    if (!encoded.startsWith(PREFIX)) return null;
-    const json = LZString.decompressFromEncodedURIComponent(encoded.slice(PREFIX.length));
+    if (!encoded.startsWith(PREFIX) || encoded.length - PREFIX.length > limits.encodedChars) return null;
+    const json = inflateLink(encoded.slice(PREFIX.length), limits.jsonChars);
     if (!json) return null;
     const compact = JSON.parse(json) as CompactProject;
     if (!compact || typeof compact !== 'object' || compact.v !== 1) return null;

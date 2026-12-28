@@ -11,4 +11,5 @@ export * from './search';
 export * from './parser';
 export * from './gpx';
 export * from './codec';
+export * from './inflate';
 export * from './format';
