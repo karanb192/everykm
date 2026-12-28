@@ -1,4 +1,5 @@
 import { clamp, simplifyPath } from './geo';
+import { routeFits } from './itinerary';
 import { isTransportMode } from './modes';
 import { isHexColor } from './palette';
 import {
@@ -229,6 +230,15 @@ export function normalizeTrip(input: unknown, { caps = true }: NormalizeOptions 
   if (track && stops.length >= 2) {
     trip.track = track;
     trip.trackSource = input.trackSource === 'roads' ? 'roads' : 'gpx';
+    // The cuts count points, so they only hold for a track that came through whole.
+    const whole = Array.isArray(input.track) && input.track.length === track.length;
+    if (trip.trackSource === 'roads' && whole && Array.isArray(input.trackCuts)) trip.trackCuts = input.trackCuts.slice(0, stops.length).map(Number);
+    // A road route that no longer matches which legs fly would draw one stretch as another.
+    if (!routeFits(trip)) {
+      delete trip.track;
+      delete trip.trackSource;
+      delete trip.trackCuts;
+    }
   }
   return trip;
 }

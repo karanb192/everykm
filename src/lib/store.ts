@@ -3,8 +3,8 @@ import {
   LIMITS,
   createStop,
   createTrip,
+  flightPattern,
   growthPastLimits,
-  legMode,
   uid,
   type LngLat,
   type Place,
@@ -86,7 +86,8 @@ interface State {
   moveTrip: (id: string, direction: -1 | 1) => void;
   duplicateTrip: (id: string) => void;
   reverseTrip: (id: string) => void;
-  setTrack: (id: string, track: LngLat[] | null) => void;
+  /** `cuts` goes with the road route of a trip that also flies: where each ground stretch after the first starts. */
+  setTrack: (id: string, track: LngLat[] | null, cuts?: number[]) => void;
 
   addStop: (tripId: string, place: Place) => void;
   updateStop: (tripId: string, stopId: string, patch: Partial<Stop>, coalesce?: string) => void;
@@ -110,21 +111,20 @@ const initial = boot();
 
 /** Edits that move, add or remove stops invalidate a recorded route. */
 function withoutTrack(trip: Trip): Trip {
-  const { track: _track, trackSource: _source, ...rest } = trip;
+  const { track: _track, trackSource: _source, trackCuts: _cuts, ...rest } = trip;
   return rest;
 }
 
 /**
- * A road route has no line for a leg that was a flight when the route was made. Once such a leg
- * goes by ground, the route no longer covers the trip.
+ * A road route is made for the legs that were on the ground when it was asked for. Once a leg
+ * changes between flight and ground, the route no longer matches the trip.
  */
-function withCoveringTrack(before: Trip, after: Trip): Trip {
+function withRouteForSameFlights(before: Trip, after: Trip): Trip {
   if (!after.track || after.trackSource !== 'roads') return after;
-  const uncovered = after.stops.some((_, i) => i > 0 && legMode(before, i - 1) === 'plane' && legMode(after, i - 1) !== 'plane');
-  return uncovered ? withoutTrack(after) : after;
+  return flightPattern(before) === flightPattern(after) ? after : withoutTrack(after);
 }
 
-const ROUTE_DROPPED = 'A flight leg now goes by road, so the road route was removed. Press Follow roads again.';
+const ROUTE_DROPPED = 'Which legs fly has changed, so the road route was removed. Press Follow roads again.';
 
 function move<T>(list: T[], index: number, direction: -1 | 1): T[] {
   const target = index + direction;
@@ -163,14 +163,14 @@ export const useStore = create<State>((set, get) => {
     return commit({ ...project, trips: project.trips.map((t) => (t.id === id ? fn(t) : t)) }, coalesce);
   };
 
-  /** For edits that can change how a leg travels: they may leave a road route without a line for it. */
+  /** For edits that can change how a leg travels, which can leave a road route that no longer matches. */
   const mapTripModes = (id: string, fn: (trip: Trip) => Trip, coalesce?: string) => {
     let dropped = false;
     const saved = mapTrip(
       id,
       (t) => {
         const edited = fn(t);
-        const next = withCoveringTrack(t, edited);
+        const next = withRouteForSameFlights(t, edited);
         dropped = !!edited.track && !next.track;
         return next;
       },
@@ -337,11 +337,12 @@ export const useStore = create<State>((set, get) => {
         });
         const reversed: Trip = { ...t, stops };
         if (t.track) reversed.track = [...t.track].reverse();
+        if (t.track && t.trackCuts) reversed.trackCuts = t.trackCuts.map((cut) => t.track!.length - cut).reverse();
         return reversed;
       }),
 
-    setTrack: (id, track) =>
-      mapTrip(id, (t) => (track ? { ...t, track, trackSource: 'roads' } : withoutTrack(t))),
+    setTrack: (id, track, cuts) =>
+      mapTrip(id, (t) => (track ? { ...withoutTrack(t), track, trackSource: 'roads', ...(cuts ? { trackCuts: cuts } : {}) } : withoutTrack(t))),
 
     addStop: (tripId, place) => mapTrip(tripId, (t) => ({ ...withoutTrack(t), stops: [...t.stops, createStop(place)] })),
 

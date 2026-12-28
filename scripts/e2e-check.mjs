@@ -465,7 +465,7 @@ const followRoads = async () => {
   await fly.evaluate(() => { const s = window.everykm.store.getState(); s.setExpanded(s.project.trips[0].id, true); });
   await fly.getByRole('button', { name: 'Follow roads' }).click();
 };
-await fly.fill('textarea[aria-label="Paste an itinerary"]', 'Ladakh: Delhi -> Leh (flight) -> Nubra Valley (bike) -> Pangong Tso (bike)');
+await fly.fill('textarea[aria-label="Paste an itinerary"]', 'North: Delhi -> Agra (car) -> Leh (flight) -> Nubra Valley (bike) -> Pangong Tso (bike)');
 await fly.getByRole('button', { name: 'Build map' }).click();
 await fly.waitForFunction(() => window.everykm.store.getState().project.trips.length === 1);
 const arcs = await flown();
@@ -475,13 +475,13 @@ await fly.waitForTimeout(300);
 const mixed = await flown();
 await fly.waitForTimeout(1200);
 check(
-  'Follow roads asks the router for the ground legs only, never for the flight',
-  routed.length === 1 && routed[0].length === 3 && routed[0].every(([, lat]) => lat > 33),
+  'Follow roads asks the router for each ground stretch, never for the flight',
+  routed.length === 2 && routed[0].length === 2 && routed[0].every(([, lat]) => lat < 30) && routed[1].length === 3 && routed[1].every(([, lat]) => lat > 33),
   JSON.stringify(routed),
 );
 check(
   'the flight stays an arc of the same length and the ground legs follow the road',
-  mixed.legs[0].mode === 'plane' && mixed.legs[0].km === arcs.legs[0].km && mixed.legs[0].points > 2 && mixed.legs[1].km > arcs.legs[1].km && mixed.legs[2].km > arcs.legs[2].km,
+  mixed.legs[1].mode === 'plane' && mixed.legs[1].km === arcs.legs[1].km && mixed.legs[1].points > 2 && [0, 2, 3].every((i) => mixed.legs[i].km > arcs.legs[i].km),
   `${JSON.stringify(arcs.legs)} then ${JSON.stringify(mixed.legs)}`,
 );
 check('the message says flights stay as arcs, and the trip is marked as a road route', /Flights stay as arcs/.test(mixed.toast) && /road route/.test(mixed.summary), `${mixed.toast} | ${mixed.summary}`);
@@ -489,17 +489,29 @@ await fly.reload({ waitUntil: 'load' });
 await ready(fly);
 const mixedReloaded = await flown();
 check('the mixed route is the same after a reload', JSON.stringify(mixedReloaded.legs) === JSON.stringify(mixed.legs) && mixedReloaded.track === mixed.track, JSON.stringify(mixedReloaded.legs));
+await fly.getByRole('button', { name: 'Copy share link' }).click();
+await fly.waitForTimeout(400);
+const mixedLink = await fly.evaluate(() => navigator.clipboard.readText());
+const linked = await context.newPage();
+await linked.goto(mixedLink, { waitUntil: 'load' });
+await ready(linked);
+const mixedShared = await linked.evaluate(() => window.everykm.runtime.stage.getItinerary().trips[0].legs.map((leg) => ({ mode: leg.mode, km: Math.round(leg.km), points: leg.endIndex - leg.startIndex })));
+await linked.close();
+check('a share link carries the mixed route', JSON.stringify(mixedShared) === JSON.stringify(mixed.legs), JSON.stringify(mixedShared));
 await fly.evaluate(() => { const s = window.everykm.store.getState(); s.setExpanded(s.project.trips[0].id, true); });
-await fly.selectOption('select[aria-label="Transport to stop 2"]', 'car');
+await fly.getByRole('button', { name: 'Reverse' }).click();
+const reversed = await flown();
+const shape = (legs) => legs.map((leg) => `${leg.mode} ${leg.km}`);
+check('reversing the trip keeps the flight an arc and each road on its own legs', JSON.stringify(shape(reversed.legs)) === JSON.stringify(shape([...mixed.legs].reverse())) && reversed.track === mixed.track, JSON.stringify(reversed.legs));
+await fly.getByRole('button', { name: 'Reverse' }).click();
+await fly.selectOption('select[aria-label="Transport to stop 3"]', 'car');
 const grounded = await flown();
 check(
   'turning the flight into a road leg removes the route and says why',
-  grounded.track === 0 && /Press Follow roads again/.test(grounded.toast) && grounded.legs[0].mode === 'car',
+  grounded.track === 0 && /Press Follow roads again/.test(grounded.toast) && grounded.legs[1].mode === 'car' && !/road route/.test(grounded.summary),
   `${grounded.track} points | ${grounded.toast}`,
 );
-await fly.selectOption('select[aria-label="Transport to stop 2"]', 'plane');
-await fly.selectOption('select[aria-label="Transport to stop 3"]', 'plane');
-await fly.selectOption('select[aria-label="Transport to stop 4"]', 'plane');
+for (const stop of [2, 3, 4, 5]) await fly.selectOption(`select[aria-label="Transport to stop ${stop}"]`, 'plane');
 const routedBefore = routed.length;
 await fly.getByRole('button', { name: 'Follow roads' }).click();
 await fly.waitForTimeout(400);

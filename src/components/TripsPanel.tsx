@@ -5,6 +5,7 @@ import {
   MODE_LABELS,
   TRANSPORT_MODES,
   autoTitle,
+  flightPattern,
   formatDistance,
   joinRoadRuns,
   legMode,
@@ -148,34 +149,43 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
   const needsStops = trip.stops.length < 2;
 
   const snap = async () => {
-    // The route belongs to the stops and the flights it was requested for.
-    const fingerprint = (t: Trip) => t.stops.map((s, i) => `${s.lat},${s.lng},${i > 0 && legMode(t, i - 1) === 'plane' ? 'air' : 'ground'}`).join('|');
     const runs = roadRuns(trip);
     if (runs.length === 0) {
       showToast('Every leg of this trip is a flight, so there is no road to follow.', 'info');
       return;
     }
-    const flies = runs.reduce((legs, run) => legs + run.to - run.from, 0) < trip.stops.length - 1;
+    // The route belongs to the stops and the flights it was requested for.
+    const fingerprint = (t: Trip) => `${t.stops.map((s) => `${s.lat},${s.lng}`).join('|')}|${flightPattern(t)}`;
+    const flies = flightPattern(trip).includes('f');
     const requested = fingerprint(trip);
     const here = onThisMap();
+    // Another map can hold a trip with this id and these stops: a copy of the same file does.
+    // If the stops moved, were reordered, a leg changed between flight and ground, or the trip
+    // is gone, attaching the route now would draw the wrong road.
+    const stale = (): string | null => {
+      if (!here()) return OTHER_MAP_NOW;
+      const current = useStore.getState().project.trips.find((t) => t.id === trip.id);
+      return current && fingerprint(current) === requested ? null : 'The trip changed while the route was loading. Press Follow roads again.';
+    };
     setSnapping(true);
     try {
       // A flight is never sent to the router: it has no road, and across a sea no route exists.
       const lines: LngLat[][] = [];
-      for (const run of runs) lines.push(await snapToRoads(trip.stops.slice(run.from, run.to + 1).map((s): LngLat => [s.lng, s.lat])));
-      // Another map can hold a trip with this id and these stops: a copy of the same file does.
-      if (!here()) {
-        showToast(OTHER_MAP_NOW, 'info');
+      for (const run of runs) {
+        const gone = lines.length > 0 ? stale() : null;
+        if (gone) {
+          showToast(gone, 'info');
+          return;
+        }
+        lines.push(await snapToRoads(trip.stops.slice(run.from, run.to + 1).map((s): LngLat => [s.lng, s.lat])));
+      }
+      const gone = stale();
+      if (gone) {
+        showToast(gone, 'info');
         return;
       }
-      // If the stops moved, were reordered, a leg changed between flight and ground, or the trip
-      // is gone, attaching the route now would draw the wrong road.
-      const current = useStore.getState().project.trips.find((t) => t.id === trip.id);
-      if (!current || fingerprint(current) !== requested) {
-        showToast('The trip changed while the route was loading. Press Follow roads again.', 'info');
-        return;
-      }
-      setTrack(trip.id, joinRoadRuns(lines, LIMITS.maxTrackPoints));
+      const { track, cuts } = joinRoadRuns(lines, LIMITS.maxTrackPoints);
+      setTrack(trip.id, track, flies ? cuts : undefined);
       showToast(flies ? 'Ground legs now follow real roads. Flights stay as arcs.' : 'Route now follows real roads.', 'success');
     } catch (error) {
       showToast(error instanceof LookupError ? error.message : 'Road routing could not be reached. Check your connection.', 'error');
@@ -232,7 +242,7 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
           <ModePicker value={trip.mode} onChange={(mode) => updateTrip(trip.id, { mode })} />
           {trip.stops.length > 2 && (
             <p className="text-[11px] leading-snug text-zinc-500">
-              This sets the whole trip. To change one leg, such as a flight in, use the transport button beside that stop.
+              This sets every leg that has no transport of its own. To give one leg its own, such as a flight in, use the button beside that stop.
             </p>
           )}
 

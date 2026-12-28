@@ -2,16 +2,22 @@ import { describe, expect, it } from 'vitest';
 import {
   autoTitle,
   compileItinerary,
+  decodeProject,
+  encodeLink,
+  flightPattern,
   haversineKm,
   joinRoadRuns,
   legMode,
+  normalizeProject,
   paletteColor,
   pathLengthKm,
   positionAtKm,
   roadRuns,
+  routeFits,
   routeLabel,
   tripKm,
   type LngLat,
+  type Trip,
 } from '../src/engine';
 import { P, project, trip } from './fixtures';
 
@@ -206,25 +212,37 @@ describe('itinerary metadata', () => {
 
 describe('road routes on trips that also fly', () => {
   const delhi = { name: 'Delhi', lat: 28.61, lng: 77.21 };
+  const agra = { name: 'Agra', lat: 27.18, lng: 78.01 };
   const leh = { name: 'Leh', lat: 34.15, lng: 77.58 };
   const nubra = { name: 'Nubra Valley', lat: 34.69, lng: 77.57 };
   const pangong = { name: 'Pangong Tso', lat: 33.76, lng: 78.67 };
   const road = (...points: LngLat[]): LngLat[] => points;
+  const ride = road(ll(leh), [77.6, 34.4], ll(nubra), [78.1, 34.2], ll(pangong));
 
-  /** Delhi to Leh by air, then on by motorcycle. */
-  const flyThenRide = () => {
+  /** Delhi to Leh by air, then on by motorcycle, with the road route of the ride. */
+  const flyThenRide = (routed = true) => {
     const t = trip([delhi, leh, nubra, pangong], 'motorcycle');
     t.stops[1].mode = 'plane';
+    if (routed) Object.assign(t, { track: ride, trackSource: 'roads', trackCuts: [] });
     return t;
   };
 
-  it('splits a trip into its ground stretches', () => {
+  /** Drive, fly, ride: two ground stretches with a flight between them. */
+  const driveFlyRide = () => {
+    const t = trip([delhi, agra, leh, nubra], 'car');
+    t.stops[2].mode = 'plane';
+    const first = road(ll(delhi), [77.6, 27.9], ll(agra));
+    const second = road(ll(leh), [77.6, 34.4], ll(nubra));
+    Object.assign(t, { track: [...first, ...second], trackSource: 'roads', trackCuts: [first.length] });
+    return { t, first, second };
+  };
+
+  it('splits a trip into its ground stretches and names which legs fly', () => {
     expect(roadRuns(trip([delhi, leh, nubra]))).toEqual([{ from: 0, to: 2 }]);
-    expect(roadRuns(flyThenRide())).toEqual([{ from: 1, to: 3 }]);
+    expect(roadRuns(flyThenRide(false))).toEqual([{ from: 1, to: 3 }]);
+    expect(flightPattern(flyThenRide(false))).toBe('fgg');
     expect(roadRuns(trip([delhi, leh, nubra], 'plane'))).toEqual([]);
-    const both = trip([delhi, leh, nubra, pangong, delhi], 'car');
-    both.stops[2].mode = 'plane';
-    expect(roadRuns(both)).toEqual([{ from: 0, to: 1 }, { from: 2, to: 4 }]);
+    expect(roadRuns(driveFlyRide().t)).toEqual([{ from: 0, to: 1 }, { from: 2, to: 3 }]);
     const flyOut = trip([leh, nubra, delhi], 'car');
     flyOut.stops[2].mode = 'plane';
     expect(roadRuns(flyOut)).toEqual([{ from: 0, to: 1 }]);
@@ -232,53 +250,53 @@ describe('road routes on trips that also fly', () => {
 
   it('draws the flight as an arc and keeps the road for the ground legs', () => {
     const t = flyThenRide();
-    t.track = road(ll(leh), [77.6, 34.4], ll(nubra), [78.1, 34.2], ll(pangong));
-    t.trackSource = 'roads';
     const c = compileItinerary(project([t], { arc: 1 })).trips[0];
     expect(c.points[0]).toEqual(ll(delhi));
     expect(c.legs[0].km).toBeCloseTo(haversineKm(ll(delhi), ll(leh)), 6);
     // The flight is bowed, so its drawn line is longer than the distance it counts.
     expect(pathLengthKm(c.points.slice(0, c.stopIndex[1] + 1))).toBeGreaterThan(c.legs[0].km);
-    expect(c.legs[1].km + c.legs[2].km).toBeCloseTo(pathLengthKm(t.track), 6);
+    expect(c.legs[1].km + c.legs[2].km).toBeCloseTo(pathLengthKm(ride), 6);
     expect(c.km).toBeCloseTo(c.legs.reduce((sum, leg) => sum + leg.km, 0), 6);
     expect(c.points[c.points.length - 1]).toEqual(ll(pangong));
     expect(tripKm(t)).toBeCloseTo(c.km, 6);
   });
 
   it('never draws the gap between two road stretches as road', () => {
-    const t = trip([delhi, { name: 'Agra', lat: 27.18, lng: 78.01 }, leh, nubra], 'car');
-    t.stops[2].mode = 'plane';
-    const first = road(ll(delhi), [77.6, 27.9], [78.01, 27.18]);
-    const second = road(ll(leh), [77.6, 34.4], ll(nubra));
-    t.track = [...first, ...second];
-    t.trackSource = 'roads';
+    const { t, first, second } = driveFlyRide();
     const c = compileItinerary(project([t], { arc: 1 })).trips[0];
     expect(c.legs.map((leg) => leg.mode)).toEqual(['car', 'plane', 'car']);
     expect(c.legs[0].km).toBeCloseTo(pathLengthKm(first), 6);
-    expect(c.legs[1].km).toBeCloseTo(haversineKm([78.01, 27.18], ll(leh)), 6);
+    expect(c.legs[1].km).toBeCloseTo(haversineKm(ll(agra), ll(leh)), 6);
     expect(c.legs[1].endIndex - c.legs[1].startIndex).toBeGreaterThan(1);
     expect(c.legs[2].km).toBeCloseTo(pathLengthKm(second), 6);
+    expect(tripKm(t)).toBeCloseTo(c.km, 6);
   });
 
-  it('repairs a route made before flights were left out, which drew the flight along the road', () => {
-    const t = flyThenRide();
-    const highway = road(ll(delhi), [76.8, 30.7], [77.1, 32.2], ll(leh));
-    const ride = road(ll(leh), [77.6, 34.4], ll(nubra), [78.1, 34.2], ll(pangong));
-    t.track = [...highway, ...ride.slice(1)];
-    t.trackSource = 'roads';
-    const c = compileItinerary(project([t])).trips[0];
-    expect(c.legs[0].km).toBeCloseTo(haversineKm(ll(delhi), ll(leh)), 6);
-    expect(c.legs[1].km + c.legs[2].km).toBeCloseTo(pathLengthKm(ride), 6);
-    expect(tripKm(t)).toBeCloseTo(c.km, 6);
+  it('keeps each stop on its own stretch when another stretch passes closer to it', () => {
+    // The drive ends 5 km short of B, and the later ride passes right over B.
+    const a = { name: 'A', lat: 0, lng: 0 };
+    const b = { name: 'B', lat: 0, lng: 1 };
+    const c = { name: 'C', lat: 0, lng: 10 };
+    const d = { name: 'D', lat: 0.5, lng: 1 };
+    const t = trip([a, b, c, d], 'car');
+    t.stops[2].mode = 'plane';
+    const first = road([0, 0], [0.955, 0]);
+    const second = road([10, 0], [1, 0], [1, 0.5]);
+    Object.assign(t, { track: [...first, ...second], trackSource: 'roads', trackCuts: [2] });
+    const compiled = compileItinerary(project([t])).trips[0];
+    expect(compiled.legs[0].km).toBeCloseTo(pathLengthKm(first), 6);
+    expect(compiled.legs[1].km).toBeCloseTo(haversineKm([0.955, 0], [10, 0]), 6);
+    expect(compiled.legs[2].km).toBeCloseTo(pathLengthKm(second), 6);
   });
 
   it('finds a stretch that ends where it began, before a flight out', () => {
     const t = trip([leh, nubra, leh, delhi], 'motorcycle');
     t.stops[3].mode = 'plane';
-    t.track = road(ll(leh), [77.6, 34.4], ll(nubra), [77.6, 34.4], ll(leh));
-    t.trackSource = 'roads';
+    const loop = road(ll(leh), [77.6, 34.4], ll(nubra), [77.6, 34.4], ll(leh));
+    Object.assign(t, { track: loop, trackSource: 'roads', trackCuts: [] });
     const c = compileItinerary(project([t])).trips[0];
-    expect(c.legs[0].km + c.legs[1].km).toBeCloseTo(pathLengthKm(t.track), 6);
+    expect(c.legs[0].km).toBeCloseTo(pathLengthKm(loop) / 2, 6);
+    expect(c.legs[0].km + c.legs[1].km).toBeCloseTo(pathLengthKm(loop), 6);
     expect(c.legs[2].km).toBeCloseTo(haversineKm(ll(leh), ll(delhi)), 6);
     expect(haversineKm(c.points[c.points.length - 1], ll(delhi))).toBeLessThan(1e-6);
   });
@@ -289,40 +307,103 @@ describe('road routes on trips that also fly', () => {
     const beach = { name: 'Lalomanu', lat: -14.04, lng: -171.43 };
     const t = trip([fiji, apia, beach], 'car');
     t.stops[1].mode = 'plane';
-    t.track = road(ll(apia), [-171.6, -13.95], ll(beach));
-    t.trackSource = 'roads';
+    const drive = road(ll(apia), [-171.6, -13.95], ll(beach));
+    Object.assign(t, { track: drive, trackSource: 'roads', trackCuts: [] });
     const c = compileItinerary(project([t])).trips[0];
     for (let i = 1; i < c.points.length; i++) expect(Math.abs(c.points[i][0] - c.points[i - 1][0])).toBeLessThan(5);
-    expect(c.legs[1].km).toBeCloseTo(pathLengthKm(t.track), 6);
+    expect(c.legs[1].km).toBeCloseTo(pathLengthKm(drive), 6);
   });
 
-  it('falls back to arcs when every leg of a road route is flown', () => {
-    const t = trip([delhi, leh, nubra], 'plane');
-    t.track = road(ll(delhi), [77, 31], ll(leh), ll(nubra));
-    t.trackSource = 'roads';
-    const expected = haversineKm(ll(delhi), ll(leh)) + haversineKm(ll(leh), ll(nubra));
-    expect(compileItinerary(project([t])).trips[0].km).toBeCloseTo(expected, 6);
-    expect(tripKm(t)).toBeCloseTo(expected, 6);
+  it('does not use a road route that does not say where its stretches are', () => {
+    const arcs = (t: Trip) => t.stops.slice(1).reduce((sum, s, i) => sum + haversineKm(ll(t.stops[i]), ll(s)), 0);
+    const cases: Array<[string, Trip]> = [];
+    const old = flyThenRide(false);
+    // A route made before flights were left out: one line for the whole trip, the flight included.
+    Object.assign(old, { track: [ll(delhi), [76.8, 30.7], ...ride], trackSource: 'roads' });
+    cases.push(['no cuts', old]);
+    const wrongCount = flyThenRide();
+    wrongCount.trackCuts = [2];
+    cases.push(['one cut too many', wrongCount]);
+    const { t: short } = driveFlyRide();
+    short.trackCuts = [1];
+    cases.push(['a stretch of one point', short]);
+    const { t: fraction } = driveFlyRide();
+    fraction.trackCuts = [2.5];
+    cases.push(['a cut between points', fraction]);
+    const grounded = trip([delhi, agra, leh]);
+    Object.assign(grounded, { track: road(ll(delhi), ll(agra), ll(leh)), trackSource: 'roads', trackCuts: [] });
+    cases.push(['cuts on a trip that never flies', grounded]);
+    const allAir = trip([delhi, leh, nubra], 'plane');
+    Object.assign(allAir, { track: road(ll(delhi), ll(leh), ll(nubra)), trackSource: 'roads', trackCuts: [] });
+    cases.push(['every leg a flight', allAir]);
+    for (const [name, t] of cases) {
+      expect(routeFits(t), name).toBe(false);
+      expect(compileItinerary(project([t])).trips[0].km, name).toBeCloseTo(arcs(t), 6);
+      expect(tripKm(t), name).toBeCloseTo(arcs(t), 6);
+      // Opening such a trip removes the route, so the editor does not call it a road route.
+      const opened = normalizeProject(project([t])).trips[0];
+      expect(opened.track, name).toBeUndefined();
+      expect(opened.trackCuts, name).toBeUndefined();
+    }
+  });
+
+  it('keeps a fitting route through a saved map and through a share link', () => {
+    const { t } = driveFlyRide();
+    const before = compileItinerary(project([t])).trips[0];
+    const saved = normalizeProject(JSON.parse(JSON.stringify(project([t])))).trips[0];
+    expect(saved.trackCuts).toEqual(t.trackCuts);
+    expect(saved.track).toEqual(t.track);
+    const link = encodeLink(project([t]));
+    expect(link).not.toBeNull();
+    const shared = decodeProject(link!)!;
+    expect(shared.trips[0].trackCuts).toEqual(t.trackCuts);
+    const after = compileItinerary(shared).trips[0];
+    expect(after.legs.map((leg) => leg.mode)).toEqual(before.legs.map((leg) => leg.mode));
+    after.legs.forEach((leg, i) => expect(leg.km).toBeCloseTo(before.legs[i].km, 1));
+  });
+
+  it('removes a route whose track had to be thinned, since its cuts count points', () => {
+    const long = (from: number): LngLat[] => Array.from({ length: 900 }, (_, i) => [from + i * 0.001, 27 + Math.sin(i / 9) * 0.01]);
+    const t = trip([delhi, agra, leh, nubra], 'car');
+    t.stops[2].mode = 'plane';
+    Object.assign(t, { track: [...long(77), ...long(78)], trackSource: 'roads', trackCuts: [900] });
+    expect(routeFits(t)).toBe(true);
+    expect(normalizeProject(project([t])).trips[0].track).toBeUndefined();
   });
 
   it('follows a recorded GPX line for every leg, flights included', () => {
-    const t = flyThenRide();
-    t.track = road(ll(delhi), [77, 31], ll(leh), ll(nubra), ll(pangong));
-    t.trackSource = 'gpx';
+    const t = flyThenRide(false);
+    Object.assign(t, { track: road(ll(delhi), [77, 31], ...ride), trackSource: 'gpx' });
     const c = compileItinerary(project([t])).trips[0];
-    expect(c.km).toBeCloseTo(pathLengthKm(t.track), 6);
-    expect(c.points).toHaveLength(t.track.length);
+    expect(c.km).toBeCloseTo(pathLengthKm(t.track!), 6);
+    expect(c.points).toHaveLength(t.track!.length);
+    expect(normalizeProject(project([t])).trips[0].track).toEqual(t.track);
   });
 
-  it('joins road stretches in order and thins them only when they are too many points', () => {
+  it('joins road stretches in order and says where each one starts', () => {
     const a = road([0, 0], [0.5, 0.2], [1, 0]);
-    const b = road([5, 5], [5.5, 5.2], [6, 5]);
-    expect(joinRoadRuns([a, b], 1500)).toEqual([...a, ...b]);
-    const long = (from: number): LngLat[] => Array.from({ length: 400 }, (_, i) => [from + i * 0.01, Math.sin(i / 7) * 0.2]);
-    const joined = joinRoadRuns([long(0), long(50), long(100)], 300);
-    expect(joined.length).toBeLessThanOrEqual(300);
-    expect(joined[0]).toEqual(long(0)[0]);
-    expect(joined[joined.length - 1]).toEqual(long(100)[399]);
-    expect(joined.some((p) => p[0] === long(50)[0][0])).toBe(true);
+    const b = road([5, 5], [5.5, 5.2], [6, 5], [7, 5]);
+    const c = road([9, 9], [9.5, 9]);
+    expect(joinRoadRuns([a, b, c], 1500)).toEqual({ track: [...a, ...b, ...c], cuts: [3, 7] });
+    expect(joinRoadRuns([a], 1500)).toEqual({ track: a, cuts: [] });
+  });
+
+  it('thins joined stretches to the limit, keeping both ends of every stretch', () => {
+    const long = (from: number, n: number): LngLat[] => Array.from({ length: n }, (_, i) => [from + i * 0.01, Math.sin(i / 7) * 0.2]);
+    const few = [long(0, 400), long(50, 400), long(100, 400)];
+    const joined = joinRoadRuns(few, 300);
+    expect(joined.track.length).toBeLessThanOrEqual(300);
+    // Many short stretches: flooring each share must not push the total past the limit.
+    const many = Array.from({ length: 39 }, (_, k) => long(k * 10, 60));
+    const packed = joinRoadRuns(many, 1500);
+    expect(packed.track.length).toBeLessThanOrEqual(1500);
+    for (const [lines, result] of [[few, joined], [many, packed]] as const) {
+      const edges = [0, ...result.cuts, result.track.length];
+      lines.forEach((line, k) => {
+        expect(edges[k + 1] - edges[k]).toBeGreaterThanOrEqual(2);
+        expect(result.track[edges[k]]).toEqual(line[0]);
+        expect(result.track[edges[k + 1] - 1]).toEqual(line[line.length - 1]);
+      });
+    }
   });
 });
