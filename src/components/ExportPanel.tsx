@@ -1,13 +1,16 @@
 import { Download, FileJson, Film, Link2, MapPinned, Upload } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { EXPORT_SIZES, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
-import { shareUrl } from '../lib/boot';
-import { copyText, downloadText, downloadUrl, formatBytes } from '../lib/files';
+import { EXPORT_SIZES, LIMITS, normalizeProject, parseGpx, serializeProject, toGpx, tripsFromGpx } from '../engine';
+import { downloadText, downloadUrl, formatBytes } from '../lib/files';
 import { player } from '../lib/player';
 import { assets, runtime } from '../lib/runtime';
+import { copyShareLink } from '../lib/share';
 import { useStore } from '../lib/store';
 import { ExportCancelled, estimateExport, exportVideo, planExport, type ExportFps, type ExportPlan, type ExportQuality } from '../render/export';
 import { Button, Section, Segmented, TextInput } from './ui';
+
+/** A year of recorded tracks is a few megabytes. Anything far larger is not a map file. */
+const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 
 const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'everykm';
 
@@ -85,16 +88,30 @@ export function ExportPanel() {
   const cannotExport = plan !== null && plan.container === null;
 
   const importFile = async (file: File) => {
+    if (file.size > MAX_IMPORT_BYTES) {
+      showToast(`That file is ${formatBytes(file.size)}, more than the ${formatBytes(MAX_IMPORT_BYTES)} a map file can be.`, 'error');
+      return;
+    }
     const text = await file.text();
     if (/\.gpx$/i.test(file.name) || /<gpx[\s>]/i.test(text.slice(0, 2000))) {
-      const trips = tripsFromGpx(parseGpx(text));
-      if (trips.length === 0) {
+      const found = tripsFromGpx(parseGpx(text));
+      if (found.length === 0) {
         showToast('That GPX file has no tracks, routes or waypoints to import.', 'error');
+        return;
+      }
+      const room = Math.max(0, LIMITS.maxTrips - project.trips.length);
+      const trips = found.slice(0, room);
+      if (trips.length === 0) {
+        showToast(`A map holds ${LIMITS.maxTrips} trips at most, and this one is full.`, 'error');
         return;
       }
       addTrips(trips, false);
       player.restart();
-      showToast(`Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}`, 'success');
+      const left = found.length - trips.length;
+      showToast(
+        `Imported ${trips.length} trip${trips.length === 1 ? '' : 's'} from ${file.name}` + (left > 0 ? `. ${left} more did not fit: a map holds ${LIMITS.maxTrips} trips.` : ''),
+        left > 0 ? 'info' : 'success',
+      );
       return;
     }
     let data: unknown;
@@ -111,7 +128,9 @@ export function ExportPanel() {
     }
     loadProject(imported);
     player.restart();
-    showToast(`Opened ${imported.name}`, 'success');
+    const offered = Array.isArray((data as { trips?: unknown }).trips) ? (data as { trips: unknown[] }).trips.length : 0;
+    if (offered > LIMITS.maxTrips) showToast(`Opened ${imported.name} with its first ${LIMITS.maxTrips} trips. A map holds no more than that.`, 'info');
+    else showToast(`Opened ${imported.name}`, 'success');
   };
 
   return (
@@ -175,12 +194,7 @@ export function ExportPanel() {
       <Section title="Share">
         <Button
           className="w-full"
-          onClick={async () => {
-            const link = shareUrl(project);
-            const ok = await copyText(link);
-            const long = link.length > 8000 ? ` It is long (${Math.round(link.length / 1000)}k characters), so some chat apps may cut it short; Save JSON is safer for big maps.` : '';
-            showToast(ok ? `Share link copied. The whole map is stored in the link.${long}` : 'Could not copy the link.', ok ? 'success' : 'error');
-          }}
+          onClick={() => void copyShareLink()}
         >
           <Link2 size={15} />
           Copy share link

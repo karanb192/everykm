@@ -190,6 +190,12 @@ await page.setInputFiles('input[data-action="import-file"]', join(dir, 'bad.json
 await page.waitForTimeout(300);
 check('a bad file is rejected without touching the project', (await project()).trips.length === 5);
 
+writeFileSync(join(dir, 'huge.json'), Buffer.alloc(26 * 1024 * 1024, 0x20));
+await page.setInputFiles('input[data-action="import-file"]', join(dir, 'huge.json'));
+await page.waitForTimeout(300);
+const refusal = await page.evaluate(() => window.everykm.store.getState().toast?.message ?? '');
+check('a file too large to be a map is refused before it is read', (await project()).trips.length === 5 && /more than/.test(refusal), refusal);
+
 await page.click('[data-tab="trips"]');
 await page.getByRole('button', { name: 'Clear all' }).click();
 await page.waitForTimeout(100);

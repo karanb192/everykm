@@ -194,6 +194,7 @@ The only network requests are map tiles, fonts for map labels, and the place sea
 
 ## Limits worth knowing
 
+- A map holds up to 300 trips of up to 200 stops each. A share link holds about seventy trips with full road tracks; a bigger map is shared as a JSON file. Imported files can be up to 25 MB and an avatar photo up to 30 MB.
 - The app keeps one map per browser. Opening a share link or a preset replaces the map you had open, and your next edit saves over it. Use Save JSON on the Export tab to keep a copy first.
 - Export speed depends on your GPU and connection, because each frame waits for its tiles.
 - The public OSRM and Nominatim servers are shared and rate limited. For heavy use, point `src/lib/geocode.ts` at your own.

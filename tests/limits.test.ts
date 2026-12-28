@@ -1,0 +1,106 @@
+import LZString from 'lz-string';
+import { describe, expect, it } from 'vitest';
+import { LIMITS, LINK_LIMITS, createProject, createTrip, decodeProject, encodeLink, encodeProject, inflateLink, normalizeProject, type LngLat } from '../src/engine';
+
+const pack = (text: string) => LZString.compressToEncodedURIComponent(text);
+
+describe('bounded link unpacking', () => {
+  it('gives the same text as lz-string for ordinary input', () => {
+    const samples = [
+      'a',
+      'hello hello hello hello',
+      JSON.stringify({ v: 1, n: 'Ladakh by road', t: [{ m: 2, s: [['Leh', 34.165, 77.584, 'IN', 'Ladakh']] }] }),
+      'दिल्ली से गोवा → Zürich, São Paulo, 東京 😀',
+      'ab'.repeat(5000),
+      Array.from({ length: 4000 }, (_, i) => String.fromCharCode(32 + ((i * 7919) % 2000))).join(''),
+    ];
+    for (const sample of samples) {
+      const packed = pack(sample);
+      expect(inflateLink(packed, 1_000_000)).toBe(LZString.decompressFromEncodedURIComponent(packed));
+      expect(inflateLink(packed, 1_000_000)).toBe(sample);
+    }
+  });
+
+  it('stops as soon as the output passes the limit', () => {
+    const bomb = pack('a'.repeat(300_000));
+    expect(bomb.length).toBeLessThan(3_000);
+    expect(inflateLink(bomb, 100_000)).toBeNull();
+    expect(inflateLink(pack('a'.repeat(1000)), 1000)).toBe('a'.repeat(1000));
+    expect(inflateLink(pack('a'.repeat(1001)), 1000)).toBeNull();
+  });
+
+  it('returns null for input that is empty, cut short or not packed text', () => {
+    const packed = pack('The quick brown fox jumps over the lazy dog, twice over.');
+    expect(inflateLink('', 1000)).toBeNull();
+    expect(inflateLink(packed.slice(0, packed.length - 6), 1000)).toBeNull();
+    expect(inflateLink('not-a-real-link', 1000)).toBeFalsy();
+  });
+});
+
+describe('share link limits', () => {
+  // Made by the app as it was before the map credit was on by default (commit 0d0a8ba).
+  const OLD_LINK = 'r1.N4IgbiBcCMA0IDsogPIBsAmACNBLBA1iPAM5TAC+8ALlANqgC2UADKfXSACICmaAFrmIAmABwA6AGxwA7DPHC4IAJIA5EAF1YnAOIB7AIbFoAVnEBmWDIAs46MPhrNWxMn1GKGikA';
+
+  it('still opens a link made by an earlier version, with the settings it had then', () => {
+    const project = decodeProject(OLD_LINK);
+    expect(project?.name).toBe('Old link');
+    expect(project?.trips[0].stops.map((stop) => stop.name)).toEqual(['Delhi', 'Goa']);
+    expect(project?.trips[0].mode).toBe('plane');
+    expect(project?.settings.showCredit).toBe(false);
+  });
+
+  // The limits are passed in so the test does not have to build megabytes of text.
+  it('refuses a short link that would unpack past the limit', () => {
+    const bomb = 'r1.' + pack(JSON.stringify({ v: 1, n: 'x'.repeat(200_000), s: {}, t: [] }));
+    expect(bomb.length).toBeLessThan(3_000);
+    expect(decodeProject(bomb, { encodedChars: 3_000, jsonChars: 50_000 })).toBeNull();
+    expect(decodeProject(bomb, { encodedChars: 3_000, jsonChars: 500_000 })?.name).toHaveLength(80);
+  });
+
+  it('has limits far above a full year of trips', () => {
+    expect(LINK_LIMITS.encodedChars).toBeGreaterThanOrEqual(400_000);
+    expect(LINK_LIMITS.jsonChars).toBeGreaterThanOrEqual(10 * LINK_LIMITS.encodedChars);
+  });
+
+  it('refuses a link longer than the limit', () => {
+    expect(decodeProject('r1.' + 'A'.repeat(LINK_LIMITS.encodedChars + 1))).toBeNull();
+  });
+
+  it('does not make a link the app would refuse to open', () => {
+    // Tracks that do not compress: seeded random points.
+    let state = 12345;
+    const random = () => (state = (state * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const noisy = (): LngLat[] => Array.from({ length: 400 }, () => [random() * 360 - 180, random() * 170 - 85]);
+    const trips = Array.from({ length: 4 }, () => ({ ...createTrip([{ name: 'A', lat: 0, lng: 0 }, { name: 'B', lat: 1, lng: 1 }]), track: noisy(), trackSource: 'gpx' as const }));
+    const big = createProject(trips);
+    const limits = { encodedChars: 10_000, jsonChars: 1_000_000 };
+    expect(encodeProject(big).length).toBeGreaterThan(limits.encodedChars);
+    expect(encodeLink(big, limits)).toBeNull();
+    expect(decodeProject(encodeProject(big), limits)).toBeNull();
+    expect(decodeProject(encodeLink(big)!)?.trips).toHaveLength(4);
+  });
+});
+
+describe('limits on untrusted projects', () => {
+  const stop = (i: number) => ({ name: `S${i}`, lat: (i % 80) - 40, lng: (i % 300) - 150 });
+
+  it('keeps the first trips of a project with too many', () => {
+    const trips = Array.from({ length: LIMITS.maxTrips + 50 }, (_, i) => ({ title: `T${i}`, stops: [stop(i), stop(i + 1)] }));
+    const project = normalizeProject({ trips });
+    expect(project.trips).toHaveLength(LIMITS.maxTrips);
+    expect(project.trips[0].title).toBe('T0');
+  });
+
+  it('keeps the first stops of a trip with too many', () => {
+    const stops = Array.from({ length: LIMITS.maxStops + 30 }, (_, i) => stop(i));
+    expect(normalizeProject({ trips: [{ stops }] }).trips[0].stops).toHaveLength(LIMITS.maxStops);
+  });
+
+  it('thins an enormous track without cutting its end off', () => {
+    const track = Array.from({ length: LIMITS.maxTrackInput * 3 }, (_, i) => [77 + i * 1e-6, 28 + Math.sin(i / 500) * 0.01]);
+    const out = normalizeProject({ trips: [{ stops: [stop(1), stop(2)], track }] }).trips[0].track!;
+    expect(out.length).toBeLessThanOrEqual(LIMITS.maxTrackPoints);
+    expect(out[0]).toEqual(track[0]);
+    expect(out[out.length - 1]).toEqual(track[track.length - 1]);
+  });
+});
