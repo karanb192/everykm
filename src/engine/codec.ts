@@ -86,6 +86,8 @@ interface CompactTrip {
   s: CompactStop[];
   k?: string;
   r?: 1;
+  /** Where each ground stretch after the first starts in the track of a road route that also flies. */
+  g?: number[];
 }
 
 interface CompactProject {
@@ -123,6 +125,7 @@ function compactProject(project: Project): CompactProject {
       if (trip.track && trip.track.length >= 2) {
         out.k = encodePolyline(trip.track);
         if (trip.trackSource === 'roads') out.r = 1;
+        if (trip.trackCuts) out.g = trip.trackCuts;
       }
       return out;
     }),
@@ -145,6 +148,7 @@ function expandProject(compact: CompactProject): unknown {
     })),
     track: typeof t.k === 'string' ? decodePolyline(t.k) : undefined,
     trackSource: t.r === 1 ? 'roads' : 'gpx',
+    trackCuts: Array.isArray(t.g) ? t.g : undefined,
   }));
   return { name: compact.n, settings: { ...LINK_DEFAULTS, ...(compact.s ?? {}) }, trips };
 }

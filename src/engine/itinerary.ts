@@ -1,4 +1,4 @@
-import { boundsOf, cumulativeKm, greatCircleArc, haversineKm, nearestOnPath, unionBounds, unwrapPath } from './geo';
+import { boundsOf, cumulativeKm, greatCircleArc, haversineKm, nearestOnPath, simplifyPath, unionBounds, unwrapPath } from './geo';
 import { paletteColor } from './palette';
 import type { Bounds, LngLat, Project, Settings, Stop, TransportMode, Trip } from './types';
 
@@ -84,15 +84,77 @@ export function routeLabel(trip: Trip): string {
   return `${names[0]} → ${names[1]} → … → ${names[names.length - 1]}`;
 }
 
-function compileTrack(trip: Trip): Pick<CompiledTrip, 'points' | 'cumKm' | 'stopIndex'> {
-  const points = unwrapPath(trip.track!);
-  const last = trip.stops.length - 1;
+/**
+ * Stretches of a trip that travel on the ground, as inclusive ranges of stop positions.
+ * Flights split them: a road route is asked for, and drawn, one stretch at a time.
+ */
+export function roadRuns(trip: Trip): Array<{ from: number; to: number }> {
+  const runs: Array<{ from: number; to: number }> = [];
+  let start = -1;
+  for (let leg = 0; leg < trip.stops.length - 1; leg++) {
+    if (legMode(trip, leg) !== 'plane') {
+      if (start < 0) start = leg;
+    } else if (start >= 0) {
+      runs.push({ from: start, to: leg });
+      start = -1;
+    }
+  }
+  if (start >= 0) runs.push({ from: start, to: trip.stops.length - 1 });
+  return runs;
+}
+
+/** Which legs of a trip are flights, as text that changes when any leg changes side. */
+export function flightPattern(trip: Trip): string {
+  return trip.stops.slice(1).map((_, leg) => (legMode(trip, leg) === 'plane' ? 'f' : 'g')).join('');
+}
+
+/**
+ * Joins the road lines of a trip's ground stretches into one track, and says where each stretch
+ * after the first starts in it. Lines are thinned so the track fits `maxPoints`; every stretch
+ * keeps both of its ends.
+ */
+export function joinRoadRuns(lines: LngLat[][], maxPoints: number): { track: LngLat[]; cuts: number[] } {
+  const total = lines.reduce((sum, line) => sum + line.length, 0);
+  const spare = maxPoints - 2 * lines.length;
+  const inner = total - 2 * lines.length;
+  const fitted =
+    total <= maxPoints ? lines : lines.map((line) => simplifyPath(line, 0.2, 2 + Math.max(0, Math.floor((spare * (line.length - 2)) / Math.max(1, inner)))));
+  const cuts: number[] = [];
+  let at = 0;
+  for (const line of fitted.slice(0, -1)) cuts.push((at += line.length));
+  return { track: fitted.flat(), cuts };
+}
+
+/**
+ * Whether a trip's track can be drawn for the trip as it now is. A recorded GPX line always can.
+ * A road route has no line for a flight, so on a trip that flies it must say where each ground
+ * stretch starts; without that, one stretch could be mistaken for another.
+ */
+export function routeFits(trip: Trip): boolean {
+  if (!trip.track || trip.track.length < 2) return false;
+  if (trip.trackSource !== 'roads') return true;
+  const runs = roadRuns(trip);
+  if (!flightPattern(trip).includes('f')) return trip.trackCuts === undefined;
+  const cuts = trip.trackCuts;
+  if (!cuts || runs.length === 0 || cuts.length !== runs.length - 1) return false;
+  const edges = [0, ...cuts, trip.track.length];
+  return edges.every((edge, i) => Number.isInteger(edge) && (i === 0 || edge - edges[i - 1] >= 2));
+}
+
+function bowOf(index: number, arc: number): number {
+  return 0.2 * arc * BOW_PATTERN[index % BOW_PATTERN.length];
+}
+
+/** Lays stops onto a line they travel along. The first and last stop take its two ends. */
+function layOnLine(line: LngLat[], stops: Stop[]): { points: LngLat[]; stopIndex: number[] } {
+  const points = unwrapPath(line);
+  const last = stops.length - 1;
   const stopIndex: number[] = [0];
   let from = 0;
   // Intermediate stops are projected onto the line in travel order and become vertices of it.
   // Snapping to the nearest existing vertex would misplace a stop that sits inside a long segment.
   for (let i = 1; i < last; i++) {
-    const snap = nearestOnPath(points, stopPoint(trip.stops[i]), from);
+    const snap = nearestOnPath(points, stopPoint(stops[i]), from);
     let index = from;
     if (snap) {
       if (snap.t <= 1e-6) index = snap.index;
@@ -107,7 +169,62 @@ function compileTrack(trip: Trip): Pick<CompiledTrip, 'points' | 'cumKm' | 'stop
     from = Math.min(index, points.length - 2);
   }
   stopIndex.push(points.length - 1);
-  return { points, cumKm: cumulativeKm(points), stopIndex };
+  return { points, stopIndex };
+}
+
+function compileTrack(trip: Trip, index: number, arc: number): Pick<CompiledTrip, 'points' | 'cumKm' | 'stopIndex'> {
+  const track = trip.track!;
+  const cuts = trip.trackCuts;
+  if (!cuts) {
+    const { points, stopIndex } = layOnLine(track, trip.stops);
+    return { points, cumKm: cumulativeKm(points), stopIndex };
+  }
+
+  // A road route on a trip that flies: each ground stretch is laid on its own part of the track,
+  // so a stop is never matched to another stretch, and the flights between them are arcs.
+  const runs = roadRuns(trip);
+  const edges = [0, ...cuts, track.length];
+  const laid = runs.map((run, k) => layOnLine(track.slice(edges[k], edges[k + 1]), trip.stops.slice(run.from, run.to + 1)));
+  const runOf = (stop: number) => runs.findIndex((run) => stop >= run.from && stop <= run.to);
+  const place = (stop: number): LngLat => {
+    const k = runOf(stop);
+    return k < 0 ? stopPoint(trip.stops[stop]) : laid[k].points[laid[k].stopIndex[stop - runs[k].from]];
+  };
+
+  const points: LngLat[] = [place(0)];
+  const cumKm: number[] = [0];
+  const stopIndex: number[] = [0];
+  const bow = bowOf(index, arc);
+  let km = 0;
+  for (let leg = 0; leg < trip.stops.length - 1; leg++) {
+    const tail = points[points.length - 1];
+    if (legMode(trip, leg) === 'plane') {
+      const target = place(leg + 1);
+      const legKm = haversineKm(tail, target);
+      const arcPoints = greatCircleArc(tail, target, { bow });
+      const n = arcPoints.length - 1;
+      for (let j = 1; j <= n; j++) {
+        points.push(arcPoints[j]);
+        cumKm.push(km + (legKm * j) / n);
+      }
+      km += legKm;
+    } else {
+      const k = runOf(leg);
+      const line = laid[k].points;
+      const start = laid[k].stopIndex[leg - runs[k].from];
+      const end = laid[k].stopIndex[leg + 1 - runs[k].from];
+      // The arc before this stretch may have ended on another copy of the world.
+      const shift = 360 * Math.round((tail[0] - line[start][0]) / 360);
+      for (let j = start + 1; j <= end; j++) {
+        const point: LngLat = [line[j][0] + shift, line[j][1]];
+        km += haversineKm(points[points.length - 1], point);
+        points.push(point);
+        cumKm.push(km);
+      }
+    }
+    stopIndex.push(points.length - 1);
+  }
+  return { points, cumKm, stopIndex };
 }
 
 const clampIndex = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
@@ -116,7 +233,7 @@ function compileArcs(trip: Trip, index: number, arc: number): Pick<CompiledTrip,
   const points: LngLat[] = [];
   const cumKm: number[] = [];
   const stopIndex: number[] = [0];
-  const bow = 0.2 * arc * BOW_PATTERN[index % BOW_PATTERN.length];
+  const bow = bowOf(index, arc);
   let startKm = 0;
   let anchorLng = trip.stops[0].lng;
   for (let i = 0; i < trip.stops.length - 1; i++) {
@@ -137,8 +254,7 @@ function compileArcs(trip: Trip, index: number, arc: number): Pick<CompiledTrip,
 }
 
 function compileTrip(trip: Trip, index: number, settings: Settings): CompiledTrip {
-  const useTrack = !!trip.track && trip.track.length >= 2;
-  const { points, cumKm, stopIndex } = useTrack ? compileTrack(trip) : compileArcs(trip, index, settings.arc);
+  const { points, cumKm, stopIndex } = routeFits(trip) ? compileTrack(trip, index, settings.arc) : compileArcs(trip, index, settings.arc);
   const stopKm = stopIndex.map((i) => cumKm[i]);
   const legs: CompiledLeg[] = [];
   for (let i = 0; i < trip.stops.length - 1; i++) {
@@ -263,9 +379,9 @@ export function positionAtKm(trip: Pick<CompiledTrip, 'points' | 'cumKm'>, km: n
   return { point: [a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac], index: lo, frac };
 }
 
-/** Straight-line km of a trip from its stops alone, used by the editor before compilation. */
+/** Km of a trip from its stops and track alone, used by the editor before compilation. */
 export function tripKm(trip: Trip): number {
-  if (trip.track && trip.track.length >= 2) return cumulativeKm(trip.track).pop() ?? 0;
+  if (routeFits(trip)) return (trip.trackCuts ? compileTrack(trip, 0, 0).cumKm : cumulativeKm(trip.track!)).pop() ?? 0;
   let total = 0;
   for (let i = 1; i < trip.stops.length; i++) total += haversineKm(stopPoint(trip.stops[i - 1]), stopPoint(trip.stops[i]));
   return total;

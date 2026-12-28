@@ -35,6 +35,11 @@ export interface Trip {
   /** Real route geometry (GPX track or road snap). Replaces the generated arcs when present. */
   track?: LngLat[];
   trackSource?: 'gpx' | 'roads';
+  /**
+   * Only on a road route of a trip that also flies, where `track` holds the ground stretches
+   * alone: the position in `track` where each stretch after the first starts.
+   */
+  trackCuts?: number[];
 }
 
 export const MAP_STYLES = ['satellite-globe', 'dark-terrain', 'light-atlas'] as const;
