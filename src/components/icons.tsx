@@ -27,7 +27,7 @@ export function Flag({ code, className }: { code?: string; className?: string })
 
 export function Logo({ size = 28 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 32 32" className="shrink-0" aria-hidden>
       <defs>
         <linearGradient id="ek-logo" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#8b5cf6" />

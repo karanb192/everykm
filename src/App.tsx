@@ -50,7 +50,7 @@ function Header() {
       <IconButton label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}>
         <Undo2 size={16} />
       </IconButton>
-      <IconButton label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} className="hidden sm:inline-flex">
+      <IconButton label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} className="max-sm:hidden">
         <Redo2 size={16} />
       </IconButton>
       <IconButton
