@@ -98,9 +98,30 @@ describe('place search', () => {
     expect(error?.message).not.toMatch(/did not answer|busy/);
   });
 
-  it('a single lookup that fails gives nothing instead of throwing', async () => {
-    server(() => json({}, 503));
-    expect((await settle(lookups.geocodeOne('Delhi'))).value).toBeUndefined();
+  it('a single lookup tells "no such place" apart from "could not ask"', async () => {
+    server((url) => (url.includes('Nowhere') ? json([]) : json({}, 503)));
+    expect(await settle(lookups.geocodeOne('Nowhere'))).toEqual({ value: undefined });
+    const failed = await settle(lookups.geocodeOne('Delhi'), 2000);
+    expect(failed.error).toBeInstanceOf(lookups.LookupError);
+    expect(failed.error?.message).toMatch(/busy right now/);
+  });
+
+  it('does not remember an answer that is not a list of places', async () => {
+    let broken = true;
+    server(() => (broken ? json({ error: 'Service temporarily unavailable' }) : json(delhi)));
+    expect((await settle(lookups.geocode('Delhi'))).error?.message).toMatch(/could not read/);
+    broken = false;
+    expect((await settle(lookups.geocode('Delhi'), 2000)).value).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('counts the wait in line towards the deadline', async () => {
+    server(() => 'hang');
+    const started = Date.now();
+    const all = Promise.all(['Delhi', 'Agra', 'Pune'].map((name) => lookups.geocode(name).then(() => 0, () => Date.now() - started)));
+    const waits = (await settle(all, 40_000)).value!;
+    expect(calls).toHaveLength(1);
+    for (const wait of waits) expect(wait).toBeLessThanOrEqual(12_100);
   });
 });
 
@@ -122,6 +143,25 @@ describe('road routing', () => {
   it('says so when there is no road between the stops', async () => {
     server(() => json({ code: 'NoRoute', message: 'Impossible route between points' }, 400));
     expect((await settle(lookups.snapToRoads(stops))).error?.message).toBe('No road route found between these stops.');
+  });
+
+  it('does not call every refusal "no route"', async () => {
+    let code = 'TooBig';
+    server(() => json({ code }, 400));
+    expect((await settle(lookups.snapToRoads(stops))).error?.message).toMatch(/too many stops/);
+    code = 'InvalidQuery';
+    expect((await settle(lookups.snapToRoads(stops), 2000)).error?.message).toBe('Road routing failed (InvalidQuery).');
+  });
+
+  it('sends nothing for a route cancelled while it waited in line', async () => {
+    server(() => json(road));
+    const controller = new AbortController();
+    const first = lookups.snapToRoads(stops);
+    const second = lookups.snapToRoads(stops, controller.signal).then(() => 'sent', (error: Error) => error.name);
+    controller.abort();
+    await settle(first, 5000);
+    expect(await second).toBe('AbortError');
+    expect(calls).toHaveLength(1);
   });
 
   it('leaves at least a second between two requests', async () => {

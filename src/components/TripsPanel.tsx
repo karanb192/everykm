@@ -15,7 +15,7 @@ import {
   type TransportMode,
   type Trip,
 } from '../engine';
-import { geocodeOne, snapToRoads } from '../lib/geocode';
+import { LookupError, geocodeOne, snapToRoads } from '../lib/geocode';
 import { countryName, resolvePlace } from '../lib/places';
 import { player } from '../lib/player';
 import { useStore } from '../lib/store';
@@ -48,6 +48,12 @@ function QuickPaste() {
         const hit = await geocodeOne(query);
         if (hit) found[query] = { ...hit, country: hit.country ?? countryName(hit.countryCode) };
       }
+    } catch (error) {
+      // A place that could not be looked up is not a place that does not exist. Building the
+      // trips without it would quietly drop a stop.
+      const why = error instanceof LookupError ? error.message : 'Place search could not be reached. Check your connection.';
+      showToast(`${why} Nothing was built, and your text is still here.`, 'error');
+      return;
     } finally {
       setBusy('');
     }
@@ -149,7 +155,7 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
       setTrack(trip.id, line);
       showToast('Route now follows real roads.', 'success');
     } catch (error) {
-      showToast(error instanceof Error ? error.message : 'Routing failed.', 'error');
+      showToast(error instanceof LookupError ? error.message : 'Road routing could not be reached. Check your connection.', 'error');
     } finally {
       setSnapping(false);
     }
