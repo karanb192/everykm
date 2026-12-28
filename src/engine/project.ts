@@ -181,26 +181,6 @@ function normalizeTrack(input: unknown): LngLat[] | undefined {
   return points.length > LIMITS.maxTrackPoints ? simplifyPath(points, 0.01, LIMITS.maxTrackPoints) : points;
 }
 
-/** The first and last items always stay; the ones between are sampled evenly. */
-export function thinList<T>(items: T[], max: number): T[] {
-  if (items.length <= max) return items;
-  if (max < 2) return items.slice(0, max);
-  return Array.from({ length: max }, (_, i) => items[Math.round((i * (items.length - 1)) / (max - 1))]);
-}
-
-/**
- * Brings a trip down to the stop limit. The line through all of its stops is kept as the trip's
- * track first, so dropping a stop never shortens or straightens the route.
- */
-export function capStops(trip: Trip, max: number = LIMITS.maxStops): { trip: Trip; dropped: number } {
-  if (trip.stops.length <= max) return { trip, dropped: 0 };
-  const track = trip.track ?? trip.stops.map((stop): LngLat => [stop.lng, stop.lat]);
-  return {
-    trip: { ...trip, stops: thinList(trip.stops, max), track, trackSource: trip.trackSource ?? 'gpx' },
-    dropped: trip.stops.length - max,
-  };
-}
-
 /** How much of a raw project `normalizeProject` will cut, so the app can say so. */
 export function cutByLimits(input: unknown): { trips: number; stops: number } {
   const offered = isRecord(input) && Array.isArray(input.trips) ? input.trips : [];

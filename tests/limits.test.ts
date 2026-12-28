@@ -3,8 +3,6 @@ import { describe, expect, it } from 'vitest';
 import {
   LIMITS,
   LINK_LIMITS,
-  capStops,
-  compileItinerary,
   createProject,
   createTrip,
   cutByLimits,
@@ -14,10 +12,7 @@ import {
   growthPastLimits,
   inflateLink,
   normalizeProject,
-  parseGpx,
   serializeProject,
-  thinList,
-  tripsFromGpx,
   type LngLat,
   type Project,
 } from '../src/engine';
@@ -157,46 +152,12 @@ describe('limits never trim work that is already saved', () => {
     expect(growthPastLimits(longTrip, renamed)).toBeNull();
   });
 
-  it('a route named only by waypoints keeps its whole line when its stops are sampled', () => {
-    // 201 waypoints up a valley, with one far detour that even sampling is free to drop.
-    const points = Array.from({ length: 201 }, (_, i) => (i === 100 ? [28.1, 77.6] : [28 + i * 0.0005, 77]));
-    const gpx = `<gpx>${points.map(([lat, lon], i) => `<wpt lat="${lat}" lon="${lon}"><name>W${i}</name></wpt>`).join('')}</gpx>`;
-    const [trip] = tripsFromGpx(parseGpx(gpx));
-    expect(trip.stops).toHaveLength(201);
-    const km = (t: typeof trip) => compileItinerary(createProject([t])).totalKm;
-    const whole = km(trip);
-    expect(whole).toBeGreaterThan(100);
-
-    const { trip: capped, dropped } = capStops(trip);
-    expect(dropped).toBe(1);
-    expect(capped.stops).toHaveLength(LIMITS.maxStops);
-    expect(capped.stops[0].name).toBe('W0');
-    expect(capped.stops[capped.stops.length - 1].name).toBe('W200');
-    expect(capped.track).toHaveLength(201);
-    expect(km(capped)).toBeCloseTo(whole, 1);
-    // Without the kept line, a dropped detour would take its kilometres with it.
-    const naive = { ...trip, stops: trip.stops.filter((_, i) => i !== 100) };
-    expect(km(naive)).toBeLessThan(whole / 5);
-  });
-
-  it('leaves a trip within the limit untouched', () => {
-    const trip = big(1, 5).trips[0];
-    expect(capStops(trip)).toEqual({ trip, dropped: 0 });
-  });
-
   it('counts what a file loses to the limits', () => {
     const raw = JSON.parse(JSON.stringify(big(LIMITS.maxTrips + 3)));
     raw.trips[0].stops = Array.from({ length: LIMITS.maxStops + 7 }, (_, i) => place(i));
     expect(cutByLimits(raw)).toEqual({ trips: 3, stops: 7 });
     expect(cutByLimits(JSON.parse(JSON.stringify(big(4))))).toEqual({ trips: 0, stops: 0 });
     expect(cutByLimits('nonsense')).toEqual({ trips: 0, stops: 0 });
-  });
-
-  it('thins a long list evenly and keeps both ends', () => {
-    const items = Array.from({ length: 1001 }, (_, i) => i);
-    const out = thinList(items, 11);
-    expect(out).toEqual([0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000]);
-    expect(thinList([1, 2, 3], 5)).toEqual([1, 2, 3]);
   });
 });
 

@@ -226,14 +226,28 @@ check('editing it and reloading loses no trip', kept.name === 'Crowded, renamed'
 await crowded.evaluate(() => window.everykm.store.getState().duplicateTrip('t0'));
 const grown = await crowded.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '' }));
 check('a full map refuses one more trip and says why', grown.trips === 301 && /300 trips/.test(grown.toast), JSON.stringify(grown));
-await crowded.click('[data-tab="trips"]');
-const draft = 'One more: Delhi -> Agra (train)';
-await crowded.fill('textarea[aria-label="Paste an itinerary"]', draft);
-await crowded.getByRole('button', { name: 'Add to trips' }).click();
-await crowded.waitForTimeout(600);
-const refused = await crowded.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '', text: document.querySelector('textarea[aria-label="Paste an itinerary"]').value }));
-check('a paste the map has no room for is refused, says why and keeps its text', refused.trips === 301 && /300 trips/.test(refused.toast) && refused.text === draft, JSON.stringify(refused));
 await crowded.close();
+
+const waypoints = Array.from({ length: 201 }, (_, i) => `<wpt lat="${(28 + i * 0.0005).toFixed(5)}" lon="77.2"><name>W${i}</name></wpt>`).join('');
+writeFileSync(join(dir, 'many-stops.gpx'), `<?xml version="1.0"?><gpx version="1.1">${waypoints}</gpx>`);
+const tripsBefore = (await project()).trips.length;
+await page.click('[data-tab="export"]');
+await page.setInputFiles('input[data-action="import-file"]', join(dir, 'many-stops.gpx'));
+await page.waitForTimeout(400);
+const leftOut = await page.evaluate(() => window.everykm.store.getState().toast?.message ?? '');
+check('a GPX route with more stops than a trip holds is left out whole, with the reason', (await project()).trips.length === tripsBefore && /more than 200 stops/.test(leftOut), leftOut);
+
+const full = await context.newPage();
+await full.goto(base, { waitUntil: 'load' });
+await ready(full);
+await full.click('[data-tab="trips"]');
+const draft = 'One more: Delhi -> Agra (train)';
+await full.fill('textarea[aria-label="Paste an itinerary"]', draft);
+await full.getByRole('button', { name: 'Add to trips' }).click();
+await full.waitForTimeout(600);
+const refused = await full.evaluate(() => ({ trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '', text: document.querySelector('textarea[aria-label="Paste an itinerary"]').value }));
+check('a paste the map has no room for is refused, says why and keeps its text', refused.trips === 301 && /300 trips/.test(refused.toast) && refused.text === draft, JSON.stringify(refused));
+await full.close();
 
 for (const hash of ['#p=%', '#p=%E0%A4%A', '#p=r1.not-a-real-link']) {
   const broken = await context.newPage();
