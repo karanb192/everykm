@@ -383,6 +383,31 @@ check(
 );
 await mine.unroute('**/nominatim.openstreetmap.org/**');
 
+// Leaving a map and coming straight back does not let the earlier lookup through either.
+let releaseSecond;
+const heldSecond = new Promise((resolve) => { releaseSecond = resolve; });
+await mine.route('**/nominatim.openstreetmap.org/**', async (route) => {
+  await heldSecond;
+  await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([{ lat: '31.2', lon: '77.3', name: 'Latetown', display_name: 'Latetown, India', address: { country_code: 'in' } }]) });
+});
+const otherId = (await mine.evaluate(() => window.everykm.store.getState().maps.map((m) => m.id))).find((id) => id !== sharedId);
+await mine.click('[data-tab="trips"]');
+await mine.fill('textarea[aria-label="Paste an itinerary"]', 'Later: Delhi -> Latetown Qwertz (car)');
+await mine.getByRole('button', { name: 'Add to trips' }).click();
+await mine.waitForFunction(() => /Looking up/.test(document.body.textContent ?? ''), null, { timeout: 10000 }).catch(() => {});
+await mine.evaluate(([away, home]) => window.everykm.store.getState().openMap(away) && window.everykm.store.getState().openMap(home), [otherId, sharedId]);
+releaseSecond();
+await mine.waitForFunction(() => /another map/.test(window.everykm.store.getState().toast?.message ?? ''), null, { timeout: 10000 }).catch(() => {});
+const returned = await mine.evaluate(() => ({ id: window.everykm.store.getState().mapId, trips: window.everykm.store.getState().project.trips.length, toast: window.everykm.store.getState().toast?.message ?? '' }));
+await reopen(base);
+const returnedSaved = await state();
+check(
+  'a lookup started before leaving a map and coming back is not applied',
+  returned.id === sharedId && returned.trips === 5 && /another map/.test(returned.toast) && returnedSaved.id === sharedId && returnedSaved.trips === 5,
+  `${JSON.stringify(returned)} then, reloaded, ${JSON.stringify(returnedSaved)}`,
+);
+await mine.unroute('**/nominatim.openstreetmap.org/**');
+
 // A browser that is out of storage must keep saying the open map is not saved, not report success.
 await mine.evaluate(() => {
   for (const [size, prefix] of [[1024 * 1024, 'fill-big-'], [16 * 1024, 'fill-mid-'], [256, 'fill-small-']]) {
@@ -393,11 +418,13 @@ await mine.evaluate(() => {
     }
   }
 });
+const tooMany = { name: 'Crowded file', trips: Array.from({ length: 301 }, (_, i) => ({ mode: 'car', stops: [{ name: 'Delhi', lat: 28.61, lng: 77.21 }, { name: `Town ${i}`, lat: 20 + (i % 10), lng: 75 + (i % 10) }] })) };
+writeFileSync(join(dir, 'crowded.json'), JSON.stringify(tooMany));
 await mine.click('[data-tab="export"]');
-await mine.setInputFiles('input[data-action="import-file"]', jsonPath);
+await mine.setInputFiles('input[data-action="import-file"]', join(dir, 'crowded.json'));
 await mine.waitForTimeout(500);
 const outOfRoom = await mine.evaluate(() => ({ failed: window.everykm.store.getState().saveFailed, toast: window.everykm.store.getState().toast?.message ?? '', banner: !!document.querySelector('[data-unsaved]') }));
-check('a file opened with no storage left is reported as not saved, and stays flagged', outOfRoom.failed && outOfRoom.banner && /not saved here/.test(outOfRoom.toast), JSON.stringify(outOfRoom));
+check('a file opened with no storage left is reported as not saved and as trimmed, and stays flagged', outOfRoom.failed && outOfRoom.banner && /not saved here/.test(outOfRoom.toast) && /1 trip past the first 300 did not fit/.test(outOfRoom.toast), JSON.stringify(outOfRoom));
 await mine.evaluate(() => {
   for (let i = window.localStorage.length - 1; i >= 0; i--) {
     const key = window.localStorage.key(i);
@@ -408,7 +435,7 @@ await rename('Imported, saved at last');
 const freed = await mine.evaluate(() => ({ failed: window.everykm.store.getState().saveFailed, banner: !!document.querySelector('[data-unsaved]') }));
 await reopen(base);
 const freedSaved = await state();
-check('once there is room the map is saved and the flag goes', !freed.failed && !freed.banner && freedSaved.name === 'Imported, saved at last' && freedSaved.trips === 5, `${JSON.stringify(freed)} then, reloaded, ${JSON.stringify(freedSaved)}`);
+check('once there is room the map is saved and the flag goes', !freed.failed && !freed.banner && freedSaved.name === 'Imported, saved at last' && freedSaved.trips === 300, `${JSON.stringify(freed)} then, reloaded, ${JSON.stringify(freedSaved)}`);
 await own.close();
 
 for (const hash of ['#p=%', '#p=%E0%A4%A', '#p=r1.not-a-real-link']) {

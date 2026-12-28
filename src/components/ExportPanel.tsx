@@ -145,15 +145,17 @@ export function ExportPanel() {
     // A project file opens as a new map and is saved at once: it was brought in on purpose.
     if (!loadProject(imported, { keep: true })) return;
     player.restart();
-    if (useStore.getState().saveFailed) {
-      showToast(`Opened ${imported.name}, but this browser is out of storage, so it is not saved here. Delete a map under My maps to make room, or keep the file.`, 'error');
-      return;
-    }
     const cut = cutByLimits(data);
     const notes = [
       cut.trips > 0 ? `${cut.trips} trip${cut.trips === 1 ? '' : 's'} past the first ${LIMITS.maxTrips} did not fit.` : '',
       cut.stops > 0 ? `${cut.stops} stop${cut.stops === 1 ? '' : 's'} past the first ${LIMITS.maxStops} of a trip did not fit.` : '',
     ].filter(Boolean);
+    // Both things can be true at once, and neither may hide the other.
+    if (useStore.getState().saveFailed) {
+      const unsaved = `Opened ${imported.name}, but this browser is out of storage, so it is not saved here. Delete a map under My maps to make room, or keep the file.`;
+      showToast([unsaved, ...notes].join(' '), 'error');
+      return;
+    }
     showToast(`Opened ${imported.name}${notes.length ? `. ${notes.join(' ')}` : ''}`, notes.length ? 'info' : 'success');
   };
 

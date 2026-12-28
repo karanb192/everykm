@@ -121,6 +121,9 @@ function move<T>(list: T[], index: number, direction: -1 | 1): T[] {
   return copy;
 }
 
+/** Counts every change of the open map, so "the same map" can be told from "this map again". */
+let switches = 0;
+
 const CANNOT_LEAVE = 'This map could not be saved, so opening another one would lose your changes. Use Save JSON on the Export tab, or delete a map you no longer need, and try again.';
 
 export const useStore = create<State>((set, get) => {
@@ -137,6 +140,7 @@ export const useStore = create<State>((set, get) => {
    * under its own id, and going back means opening it again.
    */
   const switchTo = (project: Project, mapId: string) => {
+    switches += 1;
     lastCoalesce = { key: '', at: 0 };
     set({ project, mapId, past: [], future: [], expanded: {} });
   };
@@ -389,10 +393,12 @@ export function flushSave(): void {
 /**
  * Call before waiting on a lookup, a file or an upload. The check it returns is false once
  * another map has been opened, so a result that arrives late is not applied to the wrong map.
+ * Coming back to the first map does not make it true again: whoever came back has moved on,
+ * and may already have asked for the same thing a second time.
  */
 export function onThisMap(): () => boolean {
-  const id = useStore.getState().mapId;
-  return () => useStore.getState().mapId === id;
+  const started = switches;
+  return () => switches === started;
 }
 
 export const OTHER_MAP_NOW = 'You opened another map while this was loading, so nothing was changed.';
