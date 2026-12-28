@@ -27,7 +27,7 @@ EveryKM runs entirely in your browser. You add trips, pick a look, press Export 
   - Instant search over 1,794 bundled places (690 in India). For anywhere else, one tap searches OpenStreetMap.
   - Quick paste: type an itinerary and get a map (see below).
   - Eight transport modes: plane, train, car, motorcycle, bus, ship, walk and a custom avatar. Set one per trip or per leg.
-  - "Follow roads" snaps a trip to real roads.
+  - "Follow roads" snaps a trip's ground legs to real roads. A flight in the same trip stays an arc, so one trip can fly in and then drive.
   - Aspect ratios 9:16, 16:9 and 1:1. The preview frame always matches the export.
   - Line width, glow, arc curve and four palettes: Neon Prism, Sunset Gold, Ocean Cyan, Minimal White.
   - Camera: follow the active route or hold a full-map overview, with tilt, orbit and zoom.
@@ -77,6 +77,7 @@ Or one trip per line, with optional titles and per-leg transport:
 ```text
 Golden Triangle: Delhi -> Agra (train) -> Jaipur (bus) -> Delhi
 Spiti: Shimla -> Kaza -> Manali (bike)
+Ladakh: Delhi -> Leh (flight) -> Nubra Valley (bike)
 Delhi to Kathmandu by flight
 ```
 

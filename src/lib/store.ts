@@ -4,6 +4,7 @@ import {
   createStop,
   createTrip,
   growthPastLimits,
+  legMode,
   uid,
   type LngLat,
   type Place,
@@ -113,6 +114,18 @@ function withoutTrack(trip: Trip): Trip {
   return rest;
 }
 
+/**
+ * A road route has no line for a leg that was a flight when the route was made. Once such a leg
+ * goes by ground, the route no longer covers the trip.
+ */
+function withCoveringTrack(before: Trip, after: Trip): Trip {
+  if (!after.track || after.trackSource !== 'roads') return after;
+  const uncovered = after.stops.some((_, i) => i > 0 && legMode(before, i - 1) === 'plane' && legMode(after, i - 1) !== 'plane');
+  return uncovered ? withoutTrack(after) : after;
+}
+
+const ROUTE_DROPPED = 'A flight leg now goes by road, so the road route was removed. Press Follow roads again.';
+
 function move<T>(list: T[], index: number, direction: -1 | 1): T[] {
   const target = index + direction;
   if (index < 0 || target < 0 || target >= list.length) return list;
@@ -147,7 +160,23 @@ export const useStore = create<State>((set, get) => {
 
   const mapTrip = (id: string, fn: (trip: Trip) => Trip, coalesce?: string) => {
     const { project, commit } = get();
-    commit({ ...project, trips: project.trips.map((t) => (t.id === id ? fn(t) : t)) }, coalesce);
+    return commit({ ...project, trips: project.trips.map((t) => (t.id === id ? fn(t) : t)) }, coalesce);
+  };
+
+  /** For edits that can change how a leg travels: they may leave a road route without a line for it. */
+  const mapTripModes = (id: string, fn: (trip: Trip) => Trip, coalesce?: string) => {
+    let dropped = false;
+    const saved = mapTrip(
+      id,
+      (t) => {
+        const edited = fn(t);
+        const next = withCoveringTrack(t, edited);
+        dropped = !!edited.track && !next.track;
+        return next;
+      },
+      coalesce,
+    );
+    if (saved && dropped) get().showToast(ROUTE_DROPPED, 'info');
   };
 
   return {
@@ -272,7 +301,7 @@ export const useStore = create<State>((set, get) => {
       return commit({ ...project, trips: replace ? trips : [...project.trips, ...trips] });
     },
 
-    updateTrip: (id, patch, coalesce) => mapTrip(id, (t) => ({ ...t, ...patch }), coalesce),
+    updateTrip: (id, patch, coalesce) => mapTripModes(id, (t) => ({ ...t, ...patch }), coalesce),
 
     removeTrip: (id) => {
       const { project, commit } = get();
@@ -317,7 +346,7 @@ export const useStore = create<State>((set, get) => {
     addStop: (tripId, place) => mapTrip(tripId, (t) => ({ ...withoutTrack(t), stops: [...t.stops, createStop(place)] })),
 
     updateStop: (tripId, stopId, patch, coalesce) =>
-      mapTrip(
+      mapTripModes(
         tripId,
         (t) => {
           const moved = patch.lat !== undefined || patch.lng !== undefined;

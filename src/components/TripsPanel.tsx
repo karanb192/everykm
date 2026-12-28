@@ -1,13 +1,16 @@
 import { ArrowDownUp, ChevronDown, ChevronUp, Copy, Loader2, Plus, Route, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  LIMITS,
   MODE_LABELS,
   TRANSPORT_MODES,
   autoTitle,
   formatDistance,
+  joinRoadRuns,
   legMode,
   paletteColor,
   parseItinerary,
+  roadRuns,
   tripKm,
   tripsFromParsed,
   type LngLat,
@@ -87,9 +90,9 @@ function QuickPaste() {
       <textarea
         value={text}
         onChange={(e) => setText(e.target.value)}
-        rows={3}
+        rows={4}
         spellCheck={false}
-        placeholder={`${EXAMPLE}\n\nor one trip per line:\nSpiti: Shimla -> Kaza -> Manali (bike)`}
+        placeholder={`${EXAMPLE}\n\nor one trip per line, mixing transport:\nLadakh: Delhi -> Leh (flight) -> Nubra Valley (bike)`}
         aria-label="Paste an itinerary"
         className="w-full resize-y rounded-lg border border-white/10 bg-white/5 px-2.5 py-2 text-sm leading-snug text-zinc-100 placeholder:text-zinc-500 focus:border-cyan-400/60 focus:outline-none"
       />
@@ -145,26 +148,35 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
   const needsStops = trip.stops.length < 2;
 
   const snap = async () => {
-    const fingerprint = (stops: Trip['stops']) => stops.map((s) => `${s.lat},${s.lng}`).join('|');
-    const requested = fingerprint(trip.stops);
+    // The route belongs to the stops and the flights it was requested for.
+    const fingerprint = (t: Trip) => t.stops.map((s, i) => `${s.lat},${s.lng},${i > 0 && legMode(t, i - 1) === 'plane' ? 'air' : 'ground'}`).join('|');
+    const runs = roadRuns(trip);
+    if (runs.length === 0) {
+      showToast('Every leg of this trip is a flight, so there is no road to follow.', 'info');
+      return;
+    }
+    const flies = runs.reduce((legs, run) => legs + run.to - run.from, 0) < trip.stops.length - 1;
+    const requested = fingerprint(trip);
     const here = onThisMap();
     setSnapping(true);
     try {
-      const line = await snapToRoads(trip.stops.map((s): LngLat => [s.lng, s.lat]));
+      // A flight is never sent to the router: it has no road, and across a sea no route exists.
+      const lines: LngLat[][] = [];
+      for (const run of runs) lines.push(await snapToRoads(trip.stops.slice(run.from, run.to + 1).map((s): LngLat => [s.lng, s.lat])));
       // Another map can hold a trip with this id and these stops: a copy of the same file does.
       if (!here()) {
         showToast(OTHER_MAP_NOW, 'info');
         return;
       }
-      // The route belongs to the stops it was requested for. If they moved, were reordered or
-      // the trip is gone, attaching it now would draw the wrong road.
+      // If the stops moved, were reordered, a leg changed between flight and ground, or the trip
+      // is gone, attaching the route now would draw the wrong road.
       const current = useStore.getState().project.trips.find((t) => t.id === trip.id);
-      if (!current || fingerprint(current.stops) !== requested) {
-        showToast('The stops changed while the route was loading. Press Follow roads again.', 'info');
+      if (!current || fingerprint(current) !== requested) {
+        showToast('The trip changed while the route was loading. Press Follow roads again.', 'info');
         return;
       }
-      setTrack(trip.id, line);
-      showToast('Route now follows real roads.', 'success');
+      setTrack(trip.id, joinRoadRuns(lines, LIMITS.maxTrackPoints));
+      showToast(flies ? 'Ground legs now follow real roads. Flights stay as arcs.' : 'Route now follows real roads.', 'success');
     } catch (error) {
       showToast(error instanceof LookupError ? error.message : 'Road routing could not be reached. Check your connection.', 'error');
     } finally {
@@ -218,6 +230,11 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
             className="h-9 w-full rounded-lg border border-white/10 bg-white/5 px-2.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:border-cyan-400/60 focus:outline-none"
           />
           <ModePicker value={trip.mode} onChange={(mode) => updateTrip(trip.id, { mode })} />
+          {trip.stops.length > 2 && (
+            <p className="text-[11px] leading-snug text-zinc-500">
+              This sets the whole trip. To change one leg, such as a flight in, use the transport button beside that stop.
+            </p>
+          )}
 
           <ol className="space-y-1">
             {trip.stops.map((stop, i) => (
@@ -233,7 +250,7 @@ function TripCard({ trip, index, count, color }: { trip: Trip; index: number; co
                   className="h-8 min-w-0 flex-1 rounded-md border border-transparent bg-transparent px-1.5 text-sm text-zinc-100 hover:border-white/10 focus:border-cyan-400/60 focus:bg-white/5 focus:outline-none"
                 />
                 {i > 0 && (
-                  <label className="relative flex h-8 w-9 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-white/8" title="How you got here">
+                  <label className="relative flex h-8 w-9 shrink-0 items-center justify-center rounded-md border border-white/10 text-zinc-400 hover:bg-white/8" title="How you got here. Click to change this leg.">
                     <ModeIcon mode={legMode(trip, i - 1)} size={15} className={stop.mode ? 'text-cyan-300' : undefined} />
                     <select
                       aria-label={`Transport to stop ${i + 1}`}
