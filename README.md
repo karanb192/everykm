@@ -2,6 +2,8 @@
 
 Turn your trips into an animated map video. Free, open source, no watermark, no account, no API key.
 
+**Try it: [goose.aidojo.si](https://goose.aidojo.si)**
+
 Why a goose? Geese cross continents every year and never post about it. You went places too, so post about it.
 
 **Status: beta.** Tested in desktop Chrome. Phones, Safari and Firefox are not tested yet, so expect rough edges there and please open an issue.
@@ -181,6 +183,10 @@ CARTO's raster basemaps (Dark Matter, Voyager, Positron) are not used. As of Dec
 Country and state borders leave out disputed and maritime segments.
 
 Also used: [MapLibre GL JS](https://maplibre.org) (BSD-3-Clause), [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (MIT), [flag-icons](https://github.com/lipis/flag-icons) (MIT), [Inter](https://rsms.me/inter/) (OFL), [Lucide](https://lucide.dev) (ISC), React, Vite, Tailwind CSS, zustand and lz-string.
+
+### How the site is published
+
+The site at [goose.aidojo.si](https://goose.aidojo.si) is served by GitHub Pages from the `gh-pages` branch. That branch holds only the output of `npm run build`, an empty `.nojekyll` file and a `CNAME` file with the address. It is replaced on each release, so do not base work on it.
 
 ### Rebuilding the bundled data
 
