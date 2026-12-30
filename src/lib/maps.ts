@@ -5,6 +5,7 @@ import { normalizeProject, uid, type Project } from '../engine';
  * starts a new map instead of replacing one, and a failed write can only ever affect the map
  * being saved. There is no index to keep in step: the keys themselves are the list.
  */
+// The keys keep the app's first name: renaming them would hide every map saved so far.
 const PREFIX = 'everykm.map.';
 const OPEN_KEY = 'everykm.open.v1';
 /** The single key the app used before it kept more than one map. It stays readable and writable as it was. */

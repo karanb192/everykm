@@ -27,7 +27,7 @@ function Header() {
   return (
     <header className="flex h-14 shrink-0 items-center gap-1.5 border-b border-white/10 bg-zinc-950 px-3 lg:gap-2 lg:px-5">
       <Logo />
-      <h1 className="text-[17px] font-extrabold tracking-tight text-white">EveryKM</h1>
+      <h1 className="text-[15px] font-extrabold leading-[1.1] tracking-tight text-white sm:whitespace-nowrap sm:text-[17px]">Jetlagged Goose</h1>
       <span className="ml-1 hidden rounded-full border border-emerald-400/30 bg-emerald-400/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 sm:inline">
         Free · No watermark · MIT
       </span>
@@ -50,7 +50,7 @@ function Header() {
       <IconButton label="Undo (Ctrl+Z)" disabled={!canUndo} onClick={undo}>
         <Undo2 size={16} />
       </IconButton>
-      <IconButton label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} className="hidden sm:inline-flex">
+      <IconButton label="Redo (Ctrl+Shift+Z)" disabled={!canRedo} onClick={redo} className="max-sm:hidden">
         <Redo2 size={16} />
       </IconButton>
       <IconButton

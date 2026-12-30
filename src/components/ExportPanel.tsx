@@ -12,7 +12,7 @@ import { Button, Section, Segmented, TextInput } from './ui';
 /** A year of recorded tracks is a few megabytes. Anything far larger is not a map file. */
 const MAX_IMPORT_BYTES = 25 * 1024 * 1024;
 
-const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'everykm';
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'jetlagged-goose';
 
 export async function startExport(fps: ExportFps, quality: ExportQuality): Promise<void> {
   const { setExportState, exportState } = useStore.getState();
@@ -134,7 +134,7 @@ export function ExportPanel() {
     try {
       data = JSON.parse(text);
     } catch {
-      showToast('That file is neither a EveryKM JSON project nor a GPX file.', 'error');
+      showToast('That file is neither a Jetlagged Goose JSON project nor a GPX file.', 'error');
       return;
     }
     const imported = normalizeProject(data);
@@ -211,7 +211,7 @@ export function ExportPanel() {
             {cannotExport
               ? 'This browser cannot encode or record video. Try a current Chrome, Edge, Safari or Firefox.'
               : plan && !plan.frameByFrame
-                ? `This browser has no usable video encoder, so EveryKM records the animation in real time as ${format} instead. Keep this tab visible while it records.`
+                ? `This browser has no usable video encoder, so Jetlagged Goose records the animation in real time as ${format} instead. Keep this tab visible while it records.`
                 : 'Rendered frame by frame in your browser, so the result is smooth even on a slow device. No watermark, no upload.'}
           </p>
         </div>

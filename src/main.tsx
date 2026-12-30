@@ -14,5 +14,6 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
-// Small debugging and automation surface: `everykm.stage`, `everykm.player`, `everykm.store`.
+// Small debugging and automation surface: `everykm.runtime`, `everykm.player`, `everykm.store`.
+// It keeps the app's first name, as the saved-map keys do, so the check scripts and saved maps still work.
 Object.assign(window, { everykm: { runtime, player, store: useStore } });
